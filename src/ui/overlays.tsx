@@ -4,9 +4,9 @@ import { unlockSounds } from '../speech/sounds';
 import { speaker } from '../speech/speaker';
 import { listenNow } from '../state/listening';
 import { useSettings } from '../state/settings';
-import { useTalk } from '../state/talk';
+import { messageToShow, useTalk } from '../state/talk';
 import { BrandMark, Icon } from './Icon';
-import { go } from './hooks';
+import { go, useCloseRequest } from './hooks';
 
 /**
  * Shown when a hands-free method is chosen but not yet switched on. Browsers
@@ -94,6 +94,9 @@ export function Menu({ status, onClose }: MenuProps) {
     return () => access.setMenuOpen(false);
   }, []);
 
+  useCloseRequest(onClose);
+  const toShow = messageToShow(talk);
+
   const close = (then?: () => void) => () => {
     onClose();
     then?.();
@@ -129,6 +132,12 @@ export function Menu({ status, onClose }: MenuProps) {
             <button type="button" className="menu-item" data-access="menu:repeat" onClick={close(() => talk.sayPhrase(talk.lastSaid))}>
               <Icon name="speaker" />
               Say it again
+            </button>
+          ) : null}
+          {toShow ? (
+            <button type="button" className="menu-item" data-access="menu:show" onClick={close(() => talk.show(toShow))}>
+              <Icon name="expand" />
+              Show it large
             </button>
           ) : null}
           {settings.listen.enabled ? (

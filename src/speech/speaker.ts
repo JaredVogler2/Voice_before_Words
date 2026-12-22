@@ -10,7 +10,26 @@ import { applyPronunciations, chooseVoice, type Pronunciation } from './voices';
  *  - Cancelling and speaking in the same instant can drop the new sentence.
  *  - The "finished" event sometimes never arrives, which would leave the app
  *    thinking it is still talking.
+ *  - It can fail without a sound: a voice that is no longer installed, an engine
+ *    that never starts, a browser that wants a tap first. `speak` tries once
+ *    more in another voice, and then says that it failed, so that the app can
+ *    show the sentence instead of pretending it was heard.
  */
+
+/** What became of a sentence. */
+export type SpeakResult =
+  | { outcome: 'said' }
+  /** Cut short on purpose, or by something else being said. */
+  | { outcome: 'stopped' }
+  | { outcome: 'failed'; reason: SpeakFailure };
+
+export type SpeakFailure =
+  /** This browser has no speech at all. */
+  | 'unsupported'
+  /** The browser wants a tap before it will speak. */
+  | 'blocked'
+  /** The engine reported an error, or never started. */
+  | 'engine';
 
 export interface SpeakOptions {
   /** 1 is normal speed. */
@@ -43,8 +62,15 @@ export interface SynthLike {
   cancel(): void;
   resume?(): void;
   getVoices(): SpeechSynthesisVoice[];
+  readonly speaking?: boolean;
+  readonly pending?: boolean;
   addEventListener?(type: 'voiceschanged', listener: () => void): void;
 }
+
+/** An engine that has shown no sign of life for this long is not going to speak. */
+const START_MS = 1800;
+/** The same, when it says the sentence is waiting its turn. */
+const START_WAITING_MS = 4500;
 
 export class Speaker {
   private readonly listeners = new Set<Listener>();
@@ -52,7 +78,10 @@ export class Speaker {
   private watchdog: ReturnType<typeof setTimeout> | null = null;
   private pending: ReturnType<typeof setTimeout> | null = null;
   private speaking = false;
+  /** The browser has let the app speak, so it no longer needs a touch first. */
   private unlocked = false;
+  private unlocking = false;
+  private startCheck: ReturnType<typeof setInterval> | null = null;
   /** Settles the promise of whatever is being said now. */
   private finish: (() => void) | null = null;
 
@@ -109,13 +138,25 @@ export class Speaker {
    * Call from inside a real touch, click or key press. Phones refuse to speak
    * until speech has been started that way once; after that the app can speak
    * whenever it needs to, including from eye gaze or a face switch.
+   *
+   * A browser may ignore an attempt without saying so (an iPhone does not count
+   * the moment a finger lands, only when it lifts), so this keeps trying on
+   * later touches until one is known to have worked.
    */
   unlock(): void {
-    if (this.unlocked || !this.synth) return;
-    this.unlocked = true;
+    if (this.unlocked || this.unlocking || this.speaking || !this.synth) return;
+    this.unlocking = true;
+    const again = setTimeout(() => (this.unlocking = false), 1000);
     try {
       const silent = this.createUtterance(' ');
       silent.volume = 0;
+      const worked = () => {
+        this.unlocked = true;
+        this.unlocking = false;
+        clearTimeout(again);
+      };
+      silent.onstart = worked;
+      silent.onend = worked;
       this.synth.speak(silent);
     } catch {
       // Not being able to pre-warm is not fatal; the first real sentence will try again.
@@ -123,10 +164,7 @@ export class Speaker {
   }
 
   stop(): void {
-    if (this.pending) clearTimeout(this.pending);
-    if (this.watchdog) clearTimeout(this.watchdog);
-    this.pending = null;
-    this.watchdog = null;
+    this.clearTimers();
     this.current = null;
     try {
       this.synth?.cancel();
@@ -140,61 +178,135 @@ export class Speaker {
     this.setSpeaking(false);
   }
 
-  /** Say something, replacing anything currently being said. Resolves when it finishes or is interrupted. */
-  speak(text: string, options: SpeakOptions): Promise<void> {
+  /**
+   * Say something, replacing anything currently being said. Resolves when it
+   * finishes, is interrupted, or turns out not to have been said at all.
+   */
+  speak(text: string, options: SpeakOptions): Promise<SpeakResult> {
     const synth = this.synth;
     const spoken = applyPronunciations(text, options.pronunciations).trim();
-    if (!synth || !spoken) return Promise.resolve();
+    if (!spoken) return Promise.resolve({ outcome: 'stopped' });
+    if (!synth) return Promise.resolve({ outcome: 'failed', reason: 'unsupported' });
     this.stop();
 
     return new Promise((resolve) => {
-      const utterance = this.createUtterance(spoken);
-      utterance.rate = Math.max(0.3, Math.min(2, options.rate));
-      utterance.pitch = Math.max(0.3, Math.min(2, options.pitch));
-      utterance.volume = Math.max(0, Math.min(1, options.volume));
-      utterance.lang = options.language;
-      const voice = chooseVoice(synth.getVoices(), options.voiceUri, options.language, options.onDeviceVoicesOnly);
-      if (voice) {
-        utterance.voice = voice;
-        utterance.lang = voice.lang;
-      }
-
-      let finished = false;
-      const done = () => {
-        if (finished) return;
-        finished = true;
-        if (this.finish === done) this.finish = null;
-        if (this.current === utterance) {
-          if (this.watchdog) clearTimeout(this.watchdog);
-          this.watchdog = null;
+      let settled = false;
+      const settle = (result: SpeakResult) => {
+        if (settled) return;
+        settled = true;
+        if (this.finish === interrupted) {
+          // Still the sentence in hand (not replaced by another): tidy up after it.
+          this.finish = null;
+          this.clearTimers();
           this.current = null;
           this.setSpeaking(false);
         }
-        resolve();
+        resolve(result);
       };
-      this.finish = done;
-      utterance.onend = done;
-      utterance.onerror = done;
-
-      // Keep a reference: some browsers drop the utterance, and its events, if nothing holds it.
-      this.current = utterance;
+      const interrupted = () => settle({ outcome: 'stopped' });
+      this.finish = interrupted;
       this.setSpeaking(true);
+      this.attempt(synth, spoken, options, null, settle);
+    });
+  }
+
+  private clearTimers(): void {
+    if (this.pending) clearTimeout(this.pending);
+    if (this.watchdog) clearTimeout(this.watchdog);
+    if (this.startCheck) clearInterval(this.startCheck);
+    this.pending = null;
+    this.watchdog = null;
+    this.startCheck = null;
+  }
+
+  /** @param failedVoice the voice that did not work, on the second try. */
+  private attempt(synth: SynthLike, spoken: string, options: SpeakOptions, failedVoice: { uri: string } | null, settle: (result: SpeakResult) => void): void {
+    this.clearTimers();
+    const utterance = this.createUtterance(spoken);
+    utterance.rate = Math.max(0.3, Math.min(2, options.rate));
+    utterance.pitch = Math.max(0.3, Math.min(2, options.pitch));
+    utterance.volume = Math.max(0, Math.min(1, options.volume));
+    utterance.lang = options.language;
+    let voices = synth.getVoices();
+    if (failedVoice) {
+      // Never swap to an online voice behind the back of someone who asked for this device only: that would
+      // send the sentence to the browser's maker. With no other allowed, the same one gets a second chance.
+      const others = voices.filter((voice) => voice.voiceURI !== failedVoice.uri && (!options.onDeviceVoicesOnly || voice.localService));
+      if (others.length > 0) voices = others;
+    }
+    const voice = chooseVoice(voices, options.voiceUri, options.language, options.onDeviceVoicesOnly);
+    if (voice) {
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+    }
+
+    /** Something has been heard from the engine about this sentence. */
+    let alive = false;
+    const mine = () => this.current === utterance;
+    const failed = (reason: SpeakFailure) => {
+      if (!mine()) return;
+      // Another voice will not help a browser that is waiting for a tap.
+      if (failedVoice || reason === 'blocked') {
+        settle({ outcome: 'failed', reason });
+        return;
+      }
+      this.current = null;
+      try {
+        synth.cancel();
+      } catch {
+        // ignore
+      }
+      this.attempt(synth, spoken, options, { uri: voice?.voiceURI ?? '' }, settle);
+    };
+    utterance.onstart = () => {
+      alive = true;
+      this.unlocked = true;
+    };
+    utterance.onend = () => mine() && settle({ outcome: 'said' });
+    utterance.onerror = (event) => {
+      if (!mine()) return;
+      const error = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+      if (error === 'canceled' || error === 'interrupted') settle({ outcome: 'stopped' });
+      else failed(error === 'not-allowed' ? 'blocked' : 'engine');
+    };
+
+    // Keep a reference: some browsers drop the utterance, and its events, if nothing holds it.
+    this.current = utterance;
+
+    // Speaking in the same instant as cancelling can swallow the new sentence.
+    this.pending = setTimeout(() => {
+      this.pending = null;
+      if (!mine()) return;
+      try {
+        synth.resume?.();
+        synth.speak(utterance);
+      } catch {
+        failed('engine');
+        return;
+      }
+
+      // Did anything happen? A browser that ignores the request sends no event at all.
+      const asked = Date.now();
+      let seen = false;
+      this.startCheck = setInterval(() => {
+        seen ||= alive || !!synth.speaking;
+        const waited = Date.now() - asked;
+        // An engine that does not say whether it is speaking gets the benefit of the doubt.
+        const silent = synth.speaking === false && waited >= (synth.pending ? START_WAITING_MS : START_MS);
+        if (!seen && !silent) return;
+        if (this.startCheck) clearInterval(this.startCheck);
+        this.startCheck = null;
+        if (!seen) failed('engine');
+      }, 150);
+
       // In case "finished" never arrives: allow generous time for the length, then move on.
       const expected = 2500 + (spoken.length * 110) / Math.max(0.3, options.rate);
-      this.watchdog = setTimeout(done, expected);
-
-      // Speaking in the same instant as cancelling can swallow the new sentence.
-      this.pending = setTimeout(() => {
-        this.pending = null;
-        if (this.current !== utterance) return done();
-        try {
-          synth.resume?.();
-          synth.speak(utterance);
-        } catch {
-          done();
-        }
-      }, 40);
-    });
+      this.watchdog = setTimeout(() => {
+        // Not one event in all that time, and still claiming to be busy: the engine is stuck.
+        if (!alive && synth.speaking) failed('engine');
+        else settle({ outcome: 'said' });
+      }, expected);
+    }, 40);
   }
 }
 

@@ -43,7 +43,8 @@ export interface Vocabulary {
   categories(): Board[];
 }
 
-export function buildVocabulary(settings: Pick<Settings, 'hiddenWords' | 'customWords'>): Vocabulary {
+/** @param keepPlaces a hidden word leaves a gap, rather than moving every word after it. */
+export function buildVocabulary(settings: Pick<Settings, 'hiddenWords' | 'customWords'>, keepPlaces = false): Vocabulary {
   const hidden = new Set(settings.hiddenWords);
   const custom = new Map<string, { word: Word; image?: string; board: string }>();
   for (const item of settings.customWords) {
@@ -57,7 +58,10 @@ export function buildVocabulary(settings: Pick<Settings, 'hiddenWords' | 'custom
     if (cached) return cached;
     const base = getBoard(id);
     if (!base) return undefined;
-    let items: BoardItem[] = base.items.filter((item) => item.kind !== 'word' || !hidden.has(item.id));
+    const isHidden = (item: BoardItem) => item.kind === 'word' && hidden.has(item.id);
+    let items: BoardItem[] = keepPlaces ? base.items.map((item) => (item.kind === 'word' && isHidden(item) ? { kind: 'gap', id: item.id } : item)) : base.items.filter((item) => !isHidden(item));
+    // Gaps at the very end hold nothing in place.
+    while (items[items.length - 1]?.kind === 'gap') items.pop();
     if (id !== HOME_BOARD && id !== CATEGORIES_BOARD) {
       // Words the person added come first on their board: they added them because they matter.
       const added: BoardItem[] = [];

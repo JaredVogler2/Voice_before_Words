@@ -44,7 +44,7 @@ export function stopListening(): void {
 }
 
 /** Called when the person has said something: listen for the answer once the voice has finished. */
-export function listenAfter(spoken: Promise<void>): void {
+export function listenAfter(spoken: Promise<unknown>): void {
   const settings = useSettings.getState().listen;
   if (!settings.enabled || !settings.auto) return;
   void spoken.then(() => {

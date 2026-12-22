@@ -6,13 +6,15 @@ import { localReplies, type Reply } from '../language/replies';
 import { emptyUsage, learn, type UsageModel } from '../language/predict';
 import type { Suggestion, Token } from '../language/types';
 import { AiError, aiSuggest, describeAiError, isAiReady, SuggestionMemory } from '../llm';
-import { speaker } from '../speech/speaker';
+import { speaker, type SpeakFailure } from '../speech/speaker';
 import { HOME_BOARD } from '../vocab/boards';
 import { getWord } from '../vocab/lexicon';
 import type { Word } from '../vocab/types';
 import { listenAfter, onHeard } from './listening';
 import { cleanFavourites, MAX_FAVOURITES } from './phrases';
-import { useSettings } from './settings';
+import { useSettings, type CustomWord } from './settings';
+import { safeStorage } from './storage';
+import { customToWord } from './words';
 
 /**
  * The conversation: the message being built, what to suggest for it, what has
@@ -71,6 +73,8 @@ interface TalkStore {
   turns: Turn[];
   /** The sentence last spoken, shown so it can be read or repeated. */
   lastSaid: string;
+  /** A message filling the screen for someone to read, and why, if the voice failed. */
+  showing: { text: string; problem: string } | null;
 
   history: Spoken[];
   usage: UsageModel;
@@ -98,6 +102,9 @@ interface TalkStore {
   toggleSaved(text: string): void;
   /** Replace the favourites, for restoring a backup. */
   setSaved(list: unknown): void;
+  /** Fill the screen with a message for someone to read. */
+  show(text: string): void;
+  hide(): void;
   refresh(): void;
   forgetHistory(): void;
 }
@@ -133,14 +140,36 @@ function speakOptions() {
   };
 }
 
-const memoryStorage = (() => {
-  const map = new Map<string, string>();
-  return {
-    getItem: (name: string) => map.get(name) ?? null,
-    setItem: (name: string, value: string) => void map.set(name, value),
-    removeItem: (name: string) => void map.delete(name),
-  };
-})();
+/** A half-built message is worth bringing back for this long. After that it is about something else. */
+export const DRAFT_LIFE_MS = 4 * 60 * 60 * 1000;
+
+/** The message being built, as it is saved. */
+export interface Draft {
+  tokens: { id: string; text: string }[];
+  typed: string;
+  at: number;
+}
+
+/** The saved message, if there is one and it is recent enough to still be meant. */
+export function restoreDraft(draft: unknown, now: number, customWords: CustomWord[]): { tokens: Token[]; typed: string } | null {
+  const saved = draft as Partial<Draft> | null | undefined;
+  if (!saved || !Array.isArray(saved.tokens) || typeof saved.at !== 'number' || now - saved.at > DRAFT_LIFE_MS) return null;
+  const tokens: Token[] = [];
+  for (const item of saved.tokens) {
+    if (typeof item?.id !== 'string' || typeof item.text !== 'string') continue;
+    const custom = customWords.find((word) => word.id === item.id);
+    const word = custom ? customToWord(custom) : getWord(item.id);
+    tokens.push(word ? { id: item.id, text: item.text, word } : { id: item.id, text: item.text });
+  }
+  const typed = typeof saved.typed === 'string' ? saved.typed : '';
+  return tokens.length > 0 || typed ? { tokens, typed } : null;
+}
+
+const SILENCE: Record<SpeakFailure, string> = {
+  unsupported: 'This browser cannot speak. Show the screen instead.',
+  blocked: 'The browser wants a touch before it will speak. Tap “Say it”, or show the screen.',
+  engine: 'The voice did not work. Show the screen, or try again.',
+};
 
 export const useTalk = create<TalkStore>()(
   persist(
@@ -159,6 +188,7 @@ export const useTalk = create<TalkStore>()(
       replies: [],
       turns: [],
       lastSaid: '',
+      showing: null,
       history: [],
       usage: emptyUsage(),
       memory: [],
@@ -220,7 +250,7 @@ export const useTalk = create<TalkStore>()(
 
       say(text) {
         const { tokens, history, usage, partnerSaid, turns } = get();
-        listenAfter(speaker.speak(text, speakOptions()));
+        listenAfter(speakAloud(text));
         set({
           spoken: true,
           // What the other person said was context for this answer only.
@@ -236,7 +266,7 @@ export const useTalk = create<TalkStore>()(
       sayPhrase(text) {
         // A whole phrase said while a question is waiting, with no message started, is the answer to it.
         const answering = get().tokens.length === 0 && !!get().partnerSaid;
-        listenAfter(speaker.speak(text, speakOptions()));
+        listenAfter(speakAloud(text));
         set((state) => ({
           partnerSaid: answering ? '' : state.partnerSaid,
           turns: withTurn(answering ? withTurn(state.turns, 'partner', state.partnerSaid) : state.turns, 'me', text),
@@ -301,10 +331,21 @@ export const useTalk = create<TalkStore>()(
         set({ saved: cleanFavourites(list) });
       },
 
+      show(text) {
+        if (!text.trim()) return;
+        set({ showing: { text, problem: '' } });
+        access.layoutChanged();
+      },
+
+      hide() {
+        set({ showing: null });
+        access.layoutChanged();
+      },
+
       forgetHistory() {
         memory.clear();
         // Favourites were chosen on purpose, so clearing the history leaves them alone.
-        set({ history: [], usage: emptyUsage(), memory: [], lastSaid: '', turns: [], partnerSaid: '', replies: [] });
+        set({ history: [], usage: emptyUsage(), memory: [], lastSaid: '', turns: [], partnerSaid: '', replies: [], showing: null });
       },
 
       refresh() {
@@ -415,15 +456,20 @@ export const useTalk = create<TalkStore>()(
     {
       name: 'voice-before-words:talk',
       version: 1,
-      storage: createJSONStorage(() => {
-        try {
-          if (typeof localStorage !== 'undefined') return localStorage;
-        } catch {
-          // fall through
-        }
-        return memoryStorage;
+      storage: createJSONStorage(safeStorage),
+      partialize: (state) => ({
+        history: state.history,
+        usage: state.usage,
+        memory: state.memory,
+        saved: state.saved,
+        // A phone may close the app at any moment to make room for another, and a message can take minutes to
+        // build. One that has already been spoken is in the history instead.
+        draft: state.spoken ? null : ({ tokens: state.tokens.map(({ id, text }) => ({ id, text })), typed: state.typed, at: Date.now() } satisfies Draft),
       }),
-      partialize: (state) => ({ history: state.history, usage: state.usage, memory: state.memory, saved: state.saved }),
+      merge: (persisted, current) => {
+        const { draft, ...saved } = (persisted ?? {}) as Partial<TalkStore> & { draft?: unknown };
+        return { ...current, ...saved, ...restoreDraft(draft, Date.now(), useSettings.getState().customWords) };
+      },
       onRehydrateStorage: () => (state) => {
         // Refill the in-memory phrase memory from what was saved last time.
         for (const [key, value] of state?.memory ?? []) memory.set(key.split('|'), value);
@@ -432,12 +478,40 @@ export const useTalk = create<TalkStore>()(
   ),
 );
 
+/**
+ * Speak, and if nothing came out, put the sentence on the screen for the other
+ * person to read. Someone who cannot speak must never be left thinking they
+ * were heard when they were not.
+ */
+async function speakAloud(text: string): Promise<void> {
+  const before = useTalk.getState().tokens;
+  const result = await speaker.speak(text, speakOptions());
+  const { showing, tokens } = useTalk.getState();
+  if (result.outcome === 'failed') {
+    // It was not said, so the message is not finished with: it can be tried again or added to.
+    useTalk.setState({ showing: { text, problem: SILENCE[result.reason] }, ...(tokens === before ? { spoken: false } : {}) });
+    access.layoutChanged();
+  } else if (result.outcome === 'said' && showing?.text === text && showing.problem) {
+    useTalk.setState({ showing: { text, problem: '' } });
+  }
+}
+
+// A message brought back from last time needs its suggestions worked out again.
+if (useTalk.getState().tokens.length > 0) useTalk.getState().refresh();
+// One that was too old to bring back is removed from what is saved, rather than left lying there.
+else useTalk.setState({});
+
 // What the microphone hears goes into the conversation.
 onHeard((text) => useTalk.getState().heard(text));
 
 /** The exact words of the message being built. */
 export function currentLiteral(tokens: Token[]): string {
   return literal(tokens);
+}
+
+/** What "Show it large" shows: the message being built, or once it has been spoken, the sentence that was chosen. */
+export function messageToShow(state: Pick<TalkStore, 'tokens' | 'spoken' | 'lastSaid'>): string {
+  return state.tokens.length > 0 && !state.spoken ? literal(state.tokens) : state.lastSaid;
 }
 
 /** Phrases to offer when nothing has been chosen yet: saved ones, then the person's own most used. */

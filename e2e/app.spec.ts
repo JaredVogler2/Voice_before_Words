@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { fakeVoice } from './voice';
 
 /**
  * The whole app, driven the way people drive it: by touch, by a single switch,
@@ -29,6 +30,7 @@ const ACCESS = {
 
 /** Start past the welcome screens, with settings saved the way the app saves them. */
 async function seed(page: Page, state: Record<string, unknown> = {}) {
+  await fakeVoice(page);
   await page.addInitScript((saved) => {
     if (sessionStorage.getItem('seeded')) return;
     sessionStorage.setItem('seeded', '1');
@@ -56,6 +58,7 @@ const sentences = (page: Page) => page.locator('.suggestion-text');
 
 test('first run: welcome, choose how, choose a voice, start talking', async ({ page }) => {
   const problems = watch(page);
+  await fakeVoice(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Voice Before Words' })).toBeVisible();
   await page.getByRole('button', { name: /Get started/ }).click();

@@ -5,6 +5,7 @@ import { rankVoices, type VoiceInfo } from '../speech/voices';
 import { useSettings } from '../state/settings';
 import { BrandMark, Icon } from '../ui/Icon';
 import { go } from '../ui/hooks';
+import { InstallCard } from '../ui/install';
 import { METHODS } from './methods';
 
 /** First run: what this is, how you will choose, and what you will sound like. */
@@ -48,11 +49,12 @@ export function WelcomeView() {
 
   if (step === 0) {
     return (
-      <div className="center-page">
+      <div className="center-page safe">
         <BrandMark className="brand-mark" />
         <h1 className="hero">Voice Before Words</h1>
         <p className="lede">Choose pictures. Pick the sentence that says what you mean. Hear it spoken in a voice you chose.</p>
         <p className="muted">Free. No account. Works without the internet. Nothing you say leaves this device unless you decide it should.</p>
+        <InstallCard />
         <button type="button" className="btn primary big" onClick={() => { speaker.unlock(); setStep(1); }}>
           Get started
           <Icon name="forward" />

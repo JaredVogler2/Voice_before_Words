@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { access, modelKey, viewportSize } from './access/controller';
+import { keepScreenOn } from './state/awake';
 import { useSettings } from './state/settings';
+import { useTalk } from './state/talk';
 import { TRIAL_LIMIT_MS, useTrial } from './state/trial';
 import { HandsFreeMenu, MethodTrial } from './ui/HandsFreeMenu';
 import { Menu, StartGate, unlockEverything } from './ui/overlays';
+import { ShowView } from './ui/ShowView';
 import { go, useAccessStatus, useMediaQuery, useRoute } from './ui/hooks';
 import { CalibrationView } from './views/CalibrationView';
 import { SettingsView } from './views/SettingsView';
@@ -18,6 +21,7 @@ export function App() {
   /** The menu, and how it was opened: from its button, or by holding the eyes closed. */
   const [menu, setMenu] = useState<null | 'pointer' | 'eyes'>(null);
   const trial = useTrial((state) => state.trial);
+  const showing = useTalk((state) => state.showing !== null);
 
   // Theme and motion are attributes on the page so the stylesheet can do the rest.
   const theme = settings.look.theme === 'system' ? (prefersDark ? 'dark' : 'light') : settings.look.theme;
@@ -38,25 +42,33 @@ export function App() {
   useEffect(
     () =>
       access.on((event) => {
-        if (event.type === 'menu') setMenu((current) => current ?? 'eyes');
+        if (event.type === 'menu') {
+          // The way out when pointing has drifted, so nothing may lie on top of it.
+          useTalk.getState().hide();
+          setMenu((current) => current ?? 'eyes');
+        }
         if (event.type === 'model') useSettings.getState().saveModel(event.key, event.model);
       }),
     [],
   );
 
-  // The first real touch or key press of a session unlocks speech and sound.
+  // The first real touch or key press of a session unlocks speech and sound. For a finger, browsers count
+  // the moment it lifts, not the moment it lands.
   useEffect(() => {
     const unlock = () => unlockEverything();
-    window.addEventListener('pointerdown', unlock, { capture: true });
-    window.addEventListener('keydown', unlock, { capture: true });
+    const moments = ['pointerup', 'click', 'keydown'] as const;
+    for (const moment of moments) window.addEventListener(moment, unlock, { capture: true });
     return () => {
-      window.removeEventListener('pointerdown', unlock, { capture: true });
-      window.removeEventListener('keydown', unlock, { capture: true });
+      for (const moment of moments) window.removeEventListener(moment, unlock, { capture: true });
     };
   }, []);
 
   const method = settings.access.method;
   const onTalk = route === '/';
+
+  // Do not let the screen lock in the middle of a conversation.
+  const { awake } = settings.look;
+  useEffect(() => (onTalk && method === 'touch' ? keepScreenOn(awake) : undefined), [onTalk, method, awake]);
 
   // New here: start with the welcome screens.
   useEffect(() => {
@@ -124,6 +136,7 @@ export function App() {
           ) : menu ? (
             <Menu status={status} onClose={() => setMenu(null)} />
           ) : null}
+          {showing ? <ShowView /> : null}
           {needsGate ? <StartGate onStart={start} /> : null}
         </>
       )}

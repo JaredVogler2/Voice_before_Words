@@ -211,6 +211,8 @@ body {
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
+  /* A long press is how some people press. It must not open "Save image". */
+  -webkit-touch-callout: none;
 }
 
 button,
@@ -279,6 +281,21 @@ a {
   display: flex;
   flex-direction: column;
   gap: var(--gap);
+}
+
+/* Touches here are followed by the app itself (see access/touch.ts), so the browser must not take one
+   for the start of a scroll or a zoom and cancel it. */
+[data-touch-area] {
+  touch-action: none;
+}
+
+[data-touch-area] .strip-words {
+  touch-action: pan-x;
+}
+
+.tile img,
+.chip img {
+  pointer-events: none;
 }
 
 .talk-top {
@@ -424,15 +441,16 @@ a {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: var(--suggestion-height, 54px);
-  padding: 8px 12px;
+  /* A fixed height with room for two lines, so that a long sentence never moves the board. */
+  height: var(--suggestion-height, 54px);
+  padding: 4px 12px;
   border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--shadow);
   text-align: left;
-  font-size: clamp(16px, 2.3vh, 21px);
+  font-size: min(clamp(16px, 2.3vh, 21px), calc((var(--suggestion-height, 54px) - 8px) / 2.32));
   font-weight: 620;
-  line-height: 1.22;
+  line-height: 1.15;
 }
 
 .suggestion-text {
@@ -631,8 +649,15 @@ a {
   box-shadow: inset 0 0 0 2.5px var(--tile-edge);
 }
 
-.tile:active {
+.tile:active,
+.tile[data-press='true'] {
   transform: scale(0.96);
+}
+
+.suggestion[data-press='true'],
+.navbtn[data-press='true'],
+.iconbtn[data-press='true'] {
+  filter: brightness(0.93);
 }
 
 .tile-art {
@@ -839,6 +864,7 @@ a {
 }
 
 .talk.large .suggestion {
+  height: auto;
   min-height: 0;
   flex-direction: column;
   align-items: center;
@@ -1658,6 +1684,23 @@ textarea.field {
   justify-content: flex-start;
 }
 
+/* Centred while it fits, and scrolled from its first line when it does not. */
+.center-page.safe {
+  justify-content: flex-start;
+}
+
+.center-page.safe > * {
+  flex-shrink: 0;
+}
+
+.center-page.safe > :first-child {
+  margin-top: auto;
+}
+
+.center-page.safe > :last-child {
+  margin-bottom: auto;
+}
+
 .brand-mark {
   width: 84px;
   height: 84px;
@@ -1978,6 +2021,172 @@ textarea.field {
   }
 }
 
+/* A tablet on its side: the message and its sentences sit beside the board, so the board keeps its height
+   and the hand does not have to cross it to speak. */
+.talk[data-layout='side'] {
+  display: grid;
+  grid-template-columns: var(--panel-width, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.talk[data-layout='side'] .talk-top {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  min-height: 0;
+}
+
+.talk[data-layout='side'] .board-wrap {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.talk[data-layout='side'] .nav {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.talk[data-layout='side'] .strip {
+  flex: 1 1 0;
+  min-height: 0;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.talk[data-layout='side'] .strip-words {
+  min-height: 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: flex-start;
+  overflow: hidden auto;
+  touch-action: pan-y;
+  padding: 2px;
+}
+
+.talk[data-layout='side'] .strip-empty {
+  padding: 8px;
+  font-size: 18px;
+}
+
+.talk[data-layout='side'] .strip-actions {
+  flex: none;
+}
+
+.talk[data-layout='side'] .strip-actions .iconbtn {
+  flex: 1;
+}
+
+.talk[data-layout='side'] .suggestions {
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.talk[data-layout='side'] .suggestion {
+  font-size: min(clamp(17px, 2.5vh, 21px), calc((var(--suggestion-height, 60px) - 8px) / 2.32));
+}
+
+.talk[data-layout='side'] .suggestion-text {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+/* The picture on each sentence says it can be spoken; here the words need the width more. */
+.talk[data-layout='side'] .suggestion-end > svg:last-child {
+  display: none;
+}
+
+.talk[data-layout='side'] .ai-note {
+  flex: none;
+  order: 1;
+}
+
+.talk[data-layout='side'] .suggestions {
+  order: 2;
+}
+
+/* A message filling the screen, for the other person to read. */
+.show {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: var(--bg);
+}
+
+.show .note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.show .note svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.show-box {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.show-box p {
+  max-width: 100%;
+  font-weight: 700;
+  line-height: 1.12;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.show-box[data-turned] {
+  transform: rotate(180deg);
+}
+
+.show-actions {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 10px;
+}
+
+.show-actions .hf-cell {
+  min-height: clamp(76px, 14vh, 120px);
+  border-radius: 18px;
+}
+
+.show-actions[data-large] {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.show-actions[data-large] .hf-cell {
+  min-height: clamp(96px, 20vh, 190px);
+}
+
+.note.install {
+  text-align: left;
+}
+
+.note.install ol {
+  margin: 8px 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+}
+
+.note.install svg {
+  width: 20px;
+  height: 20px;
+  vertical-align: -4px;
+}
+
 /* A phone on its side has very little height. Everything fixed gets slimmer so
    the board keeps three rows, and the suggestions sit in one row with their
    full text still readable. */
@@ -2012,7 +2221,6 @@ textarea.field {
     gap: 7px;
     padding: 4px 8px;
     font-size: 14.5px;
-    line-height: 1.15;
   }
   .talk:not(.large) .suggestion .tag {
     width: 28px;
@@ -2027,7 +2235,7 @@ textarea.field {
     min-height: 40px;
   }
   .talk.large .chip {
-    height: 34px;
+    height: 32px;
   }
   .talk.large .navbtn {
     flex-direction: column;

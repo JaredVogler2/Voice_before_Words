@@ -4,6 +4,8 @@ import { DEFAULT_ACCESS, type AccessSettings } from '../access/controller';
 import type { PersonalModel } from '../access/gazeModel';
 import { DEFAULT_AI_SETTINGS, type AiSettings } from '../llm';
 import type { Pronunciation } from '../speech/voices';
+import type { AwakeMode } from './awake';
+import { safeStorage } from './storage';
 
 /**
  * Everything the person or their supporter can set, kept in this browser only.
@@ -69,6 +71,13 @@ export interface LookSettings {
   /** Tint tiles by word type (the Fitzgerald key used in speech therapy). */
   colorCoding: boolean;
   reduceMotion: boolean;
+  /**
+   * Words stay where they are: a hidden word leaves a gap instead of moving the
+   * rest along, and a tablet has the same rows and columns whichever way it is held.
+   */
+  keepPlaces: boolean;
+  /** Keeping the screen on while talking by touch. */
+  awake: AwakeMode;
 }
 
 export interface Settings {
@@ -108,7 +117,7 @@ export const DEFAULT_SETTINGS: Settings = {
   listen: { enabled: false, auto: true, seconds: 10, agreedAt: 0 },
   rememberKey: true,
   profile: { name: '', about: '' },
-  look: { theme: 'system', tileSize: 'auto', showLabels: true, colorCoding: true, reduceMotion: false },
+  look: { theme: 'system', tileSize: 'auto', showLabels: true, colorCoding: true, reduceMotion: false, keepPlaces: true, awake: 'use' },
   hiddenWords: [],
   customWords: [],
 };
@@ -145,28 +154,6 @@ function withDefaults(saved: Partial<Settings> | undefined): Settings {
     hiddenWords: s.hiddenWords ?? [],
     customWords: s.customWords ?? [],
   };
-}
-
-const memoryStorage = (() => {
-  const map = new Map<string, string>();
-  return {
-    getItem: (name: string) => map.get(name) ?? null,
-    setItem: (name: string, value: string) => void map.set(name, value),
-    removeItem: (name: string) => void map.delete(name),
-  };
-})();
-
-function safeStorage() {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('voice-before-words:probe', '1');
-      localStorage.removeItem('voice-before-words:probe');
-      return localStorage;
-    }
-  } catch {
-    // Private browsing or storage switched off: carry on without saving.
-  }
-  return memoryStorage;
 }
 
 export const useSettings = create<SettingsStore>()(

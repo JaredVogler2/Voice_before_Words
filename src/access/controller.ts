@@ -9,11 +9,12 @@ import { PointFilter, type Point } from './oneEuro';
 import { DEFAULT_DWELL, DwellSelector } from './pointer';
 import { DEFAULT_SCAN, Scanner } from './scanner';
 import { collectTargets, type DomTarget } from './targets';
+import { DEFAULT_TOUCH, type TouchSlide } from './touch';
 
 /**
  * The conductor for every way of using the app without touching it.
  *
- *   touch  nothing to do here; the browser handles taps
+ *   touch  nothing to do here; see touch.ts
  *   gaze   front camera -> where the eyes are looking -> dwell to choose
  *   head   front camera -> where the nose is pointing -> dwell to choose
  *   dwell  any pointer the device already has (head mouse, eye tracker in
@@ -28,6 +29,12 @@ export type AccessMethod = 'touch' | 'gaze' | 'head' | 'dwell' | 'scan';
 
 export interface AccessSettings {
   method: AccessMethod;
+  /** Touch: how long a press must last to count, in milliseconds. 0 means any touch does. */
+  touchHoldMs: number;
+  /** Touch: a second touch in the same place this soon after a choice is ignored. */
+  touchRepeatMs: number;
+  /** Touch: what a press that slides to another tile chooses. */
+  touchSlide: TouchSlide;
   /** How long to rest on something to choose it. */
   dwellMs: number;
   /** 1 (quick) to 10 (steady). */
@@ -67,6 +74,9 @@ export interface AccessSettings {
 
 export const DEFAULT_ACCESS: AccessSettings = {
   method: 'touch',
+  touchHoldMs: DEFAULT_TOUCH.holdMs,
+  touchRepeatMs: DEFAULT_TOUCH.repeatMs,
+  touchSlide: DEFAULT_TOUCH.slide,
   dwellMs: 1100,
   smoothing: 6,
   showPointer: true,
@@ -121,9 +131,18 @@ export function viewportSize(): { width: number; height: number } {
   return { width: window.innerWidth, height: window.innerHeight };
 }
 
-/** Calibrations are kept per method and per screen orientation. */
-export function modelKey(source: PointerSource, screen: { width: number; height: number }): string {
-  return `${source}:${screen.width >= screen.height ? 'landscape' : 'portrait'}`;
+/**
+ * Whether the screen is upside down compared with its usual way of being
+ * portrait or landscape. The window is the same size either way round, but the
+ * camera is on the opposite side, so a calibration for one is wrong for the other.
+ */
+export function screenFlipped(type: string | undefined = typeof screen === 'undefined' ? undefined : screen.orientation?.type): boolean {
+  return !!type?.endsWith('-secondary');
+}
+
+/** Calibrations are kept per method and per way of holding the screen. */
+export function modelKey(source: PointerSource, screen: { width: number; height: number }, flipped = screenFlipped()): string {
+  return `${source}:${screen.width >= screen.height ? 'landscape' : 'portrait'}${flipped ? ':flipped' : ''}`;
 }
 
 /** A calibration only fits the screen it was made on. */
@@ -409,6 +428,10 @@ export class AccessController {
     };
     window.addEventListener('resize', onResize);
     this.cleanup.push(() => window.removeEventListener('resize', onResize));
+    // Turning the screen right over changes no sizes, so nothing else would notice.
+    const orientation = typeof screen === 'undefined' ? undefined : screen.orientation;
+    orientation?.addEventListener?.('change', onResize);
+    this.cleanup.push(() => orientation?.removeEventListener?.('change', onResize));
   }
 
   private detach(): void {

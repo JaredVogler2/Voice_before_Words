@@ -1,22 +1,38 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { access, type AccessStatus } from '../access/controller';
+import { currentPath, go, subscribeToPath } from './navigate';
 
-/** The part of the address after "#", which is how this app moves between screens. */
-function currentPath(): string {
-  return window.location.hash.replace(/^#/, '') || '/';
-}
-
-function subscribeToHash(callback: () => void): () => void {
-  window.addEventListener('hashchange', callback);
-  return () => window.removeEventListener('hashchange', callback);
-}
+export { go };
 
 export function useRoute(): string {
-  return useSyncExternalStore(subscribeToHash, currentPath, () => '/');
+  return useSyncExternalStore(subscribeToPath, currentPath, () => '/');
 }
 
-export function go(path: string): void {
-  if (currentPath() !== path) window.location.hash = path;
+/**
+ * Close something when the device asks for it to be closed: Android's Back
+ * button or gesture, or Escape on a keyboard. Without this, Back would leave
+ * the screen behind the menu instead of closing the menu.
+ */
+export function useCloseRequest(onClose: () => void): void {
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  useEffect(() => {
+    const Watcher = (window as unknown as { CloseWatcher?: new () => { onclose: (() => void) | null; destroy(): void } }).CloseWatcher;
+    if (Watcher) {
+      try {
+        const watcher = new Watcher();
+        watcher.onclose = () => latest.current();
+        return () => watcher.destroy();
+      } catch {
+        // fall through to the keyboard only
+      }
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') latest.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 }
 
 /** The size of an element, kept up to date. */

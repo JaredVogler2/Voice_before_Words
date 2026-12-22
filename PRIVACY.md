@@ -18,6 +18,7 @@ Everything below is kept **in the browser on the device**, and nowhere else.
 |---|---|
 | Settings | So the app is set up the same way next time |
 | Words, photos and quick phrases you add | They are part of the board |
+| The message being built, until it is spoken | So it is not lost if the phone closes the app. If the app is next opened more than four hours later, it is removed instead of being brought back |
 | The last 200 sentences spoken, and the ones starred as favourites | For "My phrases", and to learn which words usually follow which |
 | Calibration for eye or head pointing | A short list of numbers, never a picture |
 | Answers from an AI model, if one is used | So the same message is not sent (and paid for) twice |

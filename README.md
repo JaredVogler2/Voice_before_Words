@@ -18,6 +18,13 @@ switch, or with any pointing device.
 large, the ring shows what is about to be chosen, and words are chosen in two
 looks: the group, then the word.*
 
+<p>
+  <img src="docs/images/talk-tablet.jpg" alt="The board on a tablet held sideways: the message and four ways to say it on the left, and eight columns by seven rows of symbols on the right" width="620">
+</p>
+
+*Touch, on a tablet held sideways. The message moves beside the board, and
+every word stays in the place it has when the tablet is upright.*
+
 > **Status: early.** Everything described here is built and passes its tests in
 > a real browser. It has **not** yet been tried by the people it is for, or on a
 > range of real phones and tablets, and it has not been clinically evaluated.
@@ -34,9 +41,22 @@ looks: the group, then the word.*
   Speed, pitch and volume can be set, and names can be given a pronunciation.
 - **834 words, 788 of them with a picture.** A core board ordered by
   usefulness, 19 category boards, a spelling board, colour coding by word type,
-  and next-word prediction that learns from use. Positions never move, so they
-  can be learned by habit. Families can add their own words, photos and quick
-  phrases, and hide words they do not need.
+  and next-word prediction that learns from use. Families can add their own
+  words, photos and quick phrases, and hide words they do not need.
+- **Words stay where they are,** so they can be found by habit. See
+  [Where the words are](#where-the-words-are).
+- **Touch that forgives.** A press can slide about inside its tile, a hand can
+  rest on the glass, and a finger that bounces counts once. How long to press,
+  how soon a second touch counts, and what sliding to another tile does can all
+  be set under Settings → How you choose.
+- **It does not lose what you were saying.** An unfinished message is still
+  there if the phone closes the app or it is reloaded (for four hours), the
+  screen stays on while the board is in use, and Android's Back button closes
+  the menu rather than leaving the board.
+- **It says when it could not speak.** If the voice fails, another is tried, and
+  if that fails the sentence fills the screen for the other person to read. Any
+  message can be shown that way from the menu, and turned to face someone
+  sitting opposite.
 - **Five ways to choose**, all ending in the same action a finger would make:
 
   | | Needs | What to expect |
@@ -212,6 +232,38 @@ What to know before relying on it:
   (`src/language/replies.ts`), not from understanding it. Anything unrecognised
   gets "I don't know." and "Please say that again."
 
+## Where the words are
+
+The words are always in the same order. What can change is how many fit in a
+row, and that moves a word to a different spot in the way text re-wraps when a
+window is resized. So:
+
+- **On a tablet, the rows and columns are the same whichever way it is held.**
+  Turning it changes the shape of the tiles and nothing else.
+- **On a phone, upright and sideways are two different layouts.** A phone on its
+  side is too low for the rows it has upright. Each is always the same every
+  time it is used. For someone learning by place, keep to one of them: most
+  phones have a rotation lock.
+- **A long sentence or a note never moves the board.** Room is kept for both.
+- **A hidden word leaves a gap** rather than moving the others along. This can
+  be turned off under Settings → Look and layout, to fit in more words.
+- **The row of likely next words does change.** That is its job. It is on a
+  coloured band to set it apart from the board.
+
+These do move words, so settle them early: the tile size, the size of the
+sentences, adding your own words to a category (they come first on that board),
+sharing a tablet's screen with another app, and changing to eye or head
+pointing.
+
+## On iPhone and iPad, install first
+
+An app added to the Home Screen does not share its data with Safari. Words,
+favourites and calibration set up in the browser will not be in the installed
+app. So add it to the Home Screen first and set it up there. The app says this
+on its first screen. If it has already been set up in the browser, save a
+backup, open the installed app, and restore the backup in it (Settings →
+Privacy and your data).
+
 ## Privacy
 
 Everything stays on the device unless an AI model or listening is switched on. The camera
@@ -239,6 +291,13 @@ Verified, by tests that run in a real browser against the production build:
   browser on iPhone and iPad).
 - Scanning with a switch, and choosing by resting a pointer, including that
   something which merely appears under a resting pointer is never chosen.
+- Phones and tablets held either way, at their screen sizes: every word in the
+  same place on a tablet when it is turned, when a word is hidden and when a
+  sentence is long.
+- Touch that slides, bounces, rests or has to be held (Chromium, with simulated
+  fingers).
+- An unfinished message surviving a reload, Back closing the menu, and the
+  sentence being shown when a stand-in for the voice fails or never starts.
 - The AI key flow against a stand-in for the provider: the request that is
   sent, suggestions arriving, repeats served from memory, and every failure
   falling back to on-device suggestions.
@@ -271,7 +330,12 @@ Not yet verified:
 - **A real AI provider.** No API key was available during development, so the
   providers were tested against stand-ins that follow their documented formats.
 - **iPhones, iPads and Android devices themselves**, as opposed to their
-  browser engines on a desktop.
+  browser engines on a desktop. In particular: a real hand with a tremor, the
+  screen staying on, Android's Back gesture, and calibration being kept apart
+  when a tablet is turned upside down.
+- **Silence the app cannot detect.** It can tell when the voice does not start.
+  It cannot tell when the volume is down, the device is on silent, or the sound
+  is going to headphones.
 
 This is an aid, not a medical device. A speech and language therapist can help
 choose and set up the right system for a person.
@@ -311,7 +375,7 @@ once beforehand; set `E2E_ALL=1` to include Firefox and WebKit).
 | `src/language/` | The on-device sentence engine and next-word prediction |
 | `src/llm/` | The AI providers, the prompt, and the fallbacks |
 | `src/speech/` | Choosing a voice and speaking |
-| `src/access/` | Everything hands-free: face tracking, the gaze model, calibration, dwell, scanning, face gestures |
+| `src/access/` | How things are chosen: forgiving touch, and everything hands-free: face tracking, the gaze model, calibration, dwell, scanning, face gestures |
 | `src/state/`, `src/views/`, `src/ui/`, `src/styles/` | The interface |
 | `tests/`, `e2e/` | Unit tests and browser tests |
 | `research/gaze/` | The scripts that fitted and evaluated the gaze model |
