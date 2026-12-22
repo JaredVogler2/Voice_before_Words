@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { access, modelKey, viewportSize, type AccessMethod } from '../access/controller';
 import { gradeCalibration } from '../access/gazeModel';
 import type { GestureKind } from '../access/gestures';
@@ -12,7 +12,11 @@ import { NavRow, PageHeader, Row, Segmented, Stepper, Toggle } from '../ui/contr
 import { Icon } from '../ui/Icon';
 import { Tile } from '../ui/Tile';
 import { go, useAccessStatus } from '../ui/hooks';
+import { InstallCard } from '../ui/install';
 import { requestKeptStorage, storageIsKept } from '../ui/overlays';
+import { onSavingFails, savingFails } from '../state/storage';
+import type { TouchSlide } from '../access/touch';
+import type { AwakeMode } from '../state/awake';
 import { categoryBoards } from '../vocab/boards';
 import { AiSettingsPage } from './SettingsAi';
 import { ListenSettingsPage } from './SettingsListen';
@@ -21,10 +25,10 @@ import { METHODS } from './methods';
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
-function speakSample(text: string): void {
+async function speakSample(text: string): Promise<boolean> {
   const voice = useSettings.getState().voice;
   speaker.unlock();
-  void speaker.speak(text, {
+  const result = await speaker.speak(text, {
     rate: voice.rate,
     pitch: voice.pitch,
     volume: voice.volume,
@@ -33,6 +37,7 @@ function speakSample(text: string): void {
     onDeviceVoicesOnly: voice.onDeviceOnly,
     pronunciations: voice.pronunciations,
   });
+  return result.outcome !== 'failed';
 }
 
 // ─────────────────────────────────────────────────────────────── index ──
@@ -67,6 +72,18 @@ const GESTURES: { value: GestureKind | 'none'; label: string }[] = [
   { value: 'mouth', label: 'Open mouth' },
   { value: 'smile', label: 'Smile' },
   { value: 'none', label: 'None' },
+];
+
+const SLIDES: { value: TouchSlide; label: string }[] = [
+  { value: 'same', label: 'Choose nothing' },
+  { value: 'first', label: 'Where it landed' },
+  { value: 'last', label: 'Where it lifts' },
+];
+
+const AWAKE: { value: AwakeMode; label: string }[] = [
+  { value: 'use', label: 'While in use' },
+  { value: 'always', label: 'Always' },
+  { value: 'off', label: 'No' },
 ];
 
 function AccessPage() {
@@ -114,6 +131,24 @@ function AccessPage() {
               at arm’s length. So the board switches to a few large targets, a tablet works much better than a phone, and the head needs to stay where it was during calibration.
               Head pointing is several times steadier. A dedicated eye tracker is more precise than either: if you have one, choose “Pointer dwell”.
             </p>
+          </div>
+        ) : null}
+
+        {a.method === 'touch' ? (
+          <div className="card">
+            <h2>How a touch counts</h2>
+            <Row title="Hold for" help="How long to press before it counts, so that brushing the screen does nothing. A ring fills; lift when it is full.">
+              <Stepper id="touch-hold" label="Hold time" value={a.touchHoldMs} min={0} max={2000} step={100} format={(v) => (v === 0 ? 'Any touch' : seconds(v))} onChange={(touchHoldMs) => set({ touchHoldMs })} />
+            </Row>
+            <Row title="Ignore repeats within" help="A second touch in the same place this soon after a choice is taken as the finger bouncing. Longer helps with a tremor. Letters and delete wait half as long, so that double letters can be typed.">
+              <Stepper id="touch-repeat" label="Ignore repeats" value={a.touchRepeatMs} min={0} max={2000} step={100} format={(v) => (v === 0 ? 'Off' : seconds(v))} onChange={(touchRepeatMs) => set({ touchRepeatMs })} />
+            </Row>
+            <Row title="When the finger slides to another tile" help="Nothing is chosen until the finger lifts. Sliding about inside one tile always counts as that tile, and a hand resting on the glass does not get in the way." column>
+              <Segmented id="touch-slide" label="When the finger slides to another tile" wrap value={a.touchSlide} choices={SLIDES} onChange={(touchSlide) => set({ touchSlide })} />
+            </Row>
+            <Row title="Keep the screen on" help="So it does not lock in the middle of a conversation. “While in use” lets it sleep ten minutes after the last touch." column>
+              <Segmented id="awake" label="Keep the screen on" value={settings.look.awake} choices={AWAKE} onChange={(awake) => settings.patch('look', { awake })} />
+            </Row>
           </div>
         ) : null}
 
@@ -252,6 +287,8 @@ function VoicePage() {
   const [looked, setLooked] = useState(false);
   const [word, setWord] = useState('');
   const [say, setSay] = useState('');
+  const [silent, setSilent] = useState(false);
+  const hear = (text: string) => void speakSample(text).then((ok) => setSilent(!ok));
 
   useEffect(() => {
     void speaker.whenVoicesReady().then((list) => {
@@ -267,11 +304,16 @@ function VoicePage() {
       <PageHeader title="Voice" onBack={() => go('/settings')} />
       <div className="page-body">
         <div className="card pad stack">
-          <button type="button" className="btn primary" data-access="voice:hear" onClick={() => speakSample('Hello. This is my voice.')}>
+          <button type="button" className="btn primary" data-access="voice:hear" onClick={() => hear('Hello. This is my voice.')}>
             <Icon name="speaker" />
             Hear this voice
           </button>
           {!speaker.supported ? <p className="note bad">This browser cannot speak aloud. Try Safari, Chrome or Edge.</p> : null}
+          {speaker.supported && silent ? <p className="note bad" role="alert">The voice did not start. Try another one below, or add one in the device’s settings.</p> : null}
+          <p className="small">
+            No sound? Turn the volume up, check that the device is not on silent, and check that it is not playing through headphones or a speaker somewhere else. When the app can
+            tell that a sentence was not spoken, it shows it in large letters instead.
+          </p>
         </div>
 
         <div className="card">
@@ -289,7 +331,7 @@ function VoicePage() {
           ) : null}
           <div className="options" role="radiogroup" aria-label="Voice" style={{ padding: '8px 0 12px' }}>
             {voices.slice(0, 12).map((voice) => (
-              <button key={voice.uri} type="button" className="option" role="radio" aria-checked={current?.uri === voice.uri} data-access={`voice:${voice.uri}`} onClick={() => { set({ voiceUri: voice.uri }); window.setTimeout(() => speakSample('Hello. This is my voice.'), 30); }}>
+              <button key={voice.uri} type="button" className="option" role="radio" aria-checked={current?.uri === voice.uri} data-access={`voice:${voice.uri}`} onClick={() => { set({ voiceUri: voice.uri }); window.setTimeout(() => hear('Hello. This is my voice.'), 30); }}>
                 <span className="option-icon"><Icon name="speaker" /></span>
                 <span>
                   <span className="row-title" style={{ display: 'block' }}>{voice.name}</span>
@@ -347,7 +389,7 @@ function VoicePage() {
             <input className="field" value={say} onChange={(event) => setSay(event.target.value)} placeholder="Sounds like" aria-label="How it sounds" />
           </div>
           <div className="inline">
-            <button type="button" className="btn" disabled={!say.trim()} onClick={() => speakSample(say)}>
+            <button type="button" className="btn" disabled={!say.trim()} onClick={() => hear(say)}>
               <Icon name="speaker" />
               Try it
             </button>
@@ -401,6 +443,13 @@ function LookPage() {
             help="People yellow, actions green, describing words blue, things orange. The scheme speech therapists use."
             value={look.colorCoding}
             onChange={(colorCoding) => settings.patch('look', { colorCoding })}
+          />
+          <Toggle
+            id="keep-places"
+            title="Keep words in the same place"
+            help="A hidden word leaves a gap instead of moving the others along, and a tablet has the same rows and columns whichever way it is held. Turn it off to fit in more words."
+            value={look.keepPlaces}
+            onChange={(keepPlaces) => settings.patch('look', { keepPlaces })}
           />
           <Toggle id="motion" title="Reduce movement" help="Turns off animations." value={look.reduceMotion} onChange={(reduceMotion) => settings.patch('look', { reduceMotion })} />
         </div>
@@ -562,7 +611,7 @@ function WordsPage() {
         <div className="card pad stack">
           <div>
             <div className="row-title">Hide words you don’t use</div>
-            <div className="row-help">Tap a word to hide it or bring it back. Fewer words can make a board easier to scan. {settings.hiddenWords.length} hidden.</div>
+            <div className="row-help">Tap a word to hide it or bring it back. Fewer words can make a board easier to scan. {settings.look.keepPlaces ? 'The others stay where they are.' : 'The others move up to fill the space.'} {settings.hiddenWords.length} hidden.</div>
           </div>
           <select className="field" value={boardId} onChange={(event) => setBoardId(event.target.value)} aria-label="Board">
             <option value="home">Home</option>
@@ -596,6 +645,7 @@ function DataPage() {
   const talk = useTalk();
   const [message, setMessage] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const full = useSyncExternalStore(onSavingFails, savingFails, () => false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   /** Whether the browser has promised not to clear this site's data by itself. */
   const [kept, setKept] = useState<boolean | undefined>(undefined);
@@ -635,6 +685,13 @@ function DataPage() {
             </li>
           </ul>
         </div>
+
+        {full ? (
+          <p className="note bad" role="alert">
+            The browser has no room left to save changes, so new words and favourites will be lost when the app is closed. Remove some of your own words that have pictures.
+          </p>
+        ) : null}
+        <InstallCard settled />
 
         <div className="card">
           <h2>Backup</h2>

@@ -11,7 +11,7 @@ import { TRIAL_CONFIRM_MS, useTrial } from '../state/trial';
 import { METHODS } from '../views/methods';
 import { CATEGORIES_BOARD, HOME_BOARD } from '../vocab/boards';
 import { Icon } from './Icon';
-import { go, useViewport } from './hooks';
+import { go, useCloseRequest, useViewport } from './hooks';
 
 /**
  * The menu for anyone not using touch. It fills the screen with a few large
@@ -114,6 +114,7 @@ export function HandsFreeMenu({ status, via, onClose }: { status: AccessStatus; 
     access.layoutChanged();
   }, [screen]);
 
+  useCloseRequest(onClose);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
@@ -134,7 +135,7 @@ export function HandsFreeMenu({ status, via, onClose }: { status: AccessStatus; 
       back,
       { id: 'delete', icon: 'backspace', label: 'Delete last word', disabled: empty, onSelect: () => talk.backspace() },
       { id: 'clear', icon: 'clear', label: 'Clear message', disabled: empty, onSelect: done(() => talk.clear()) },
-      { id: 'repeat', icon: 'speaker', label: 'Say it again', disabled: !talk.lastSaid, onSelect: done(() => talk.sayPhrase(talk.lastSaid)) },
+      { id: 'repeat', icon: 'speaker', label: 'Say it again', detail: 'And show it large', disabled: !talk.lastSaid, onSelect: done(() => { talk.show(talk.lastSaid); talk.sayPhrase(talk.lastSaid); }) },
       { id: 'boards', icon: 'grid', label: 'Boards', detail: 'Home, words, spell, my phrases', onSelect: () => setScreen('boards') },
       { id: 'settings', icon: 'settings', label: 'Settings', detail: 'How I choose, calibrate, voice, AI', onSelect: () => setScreen('settings') },
     ];

@@ -117,7 +117,9 @@ export type ColorKey =
 
 export type BoardItem =
   | { kind: 'word'; id: string }
-  | { kind: 'folder'; board: string };
+  | { kind: 'folder'; board: string }
+  /** The place of a word that has been hidden, left empty so that the others stay where they are. */
+  | { kind: 'gap'; id: string };
 
 export interface Board {
   id: string;

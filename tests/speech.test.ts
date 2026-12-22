@@ -176,4 +176,85 @@ describe('the speaker', () => {
     speaker.stop();
     expect(await speaker.whenVoicesReady(10)).toEqual([]);
   });
+
+  /** An engine that reports what it is doing, and can be told how to go wrong. */
+  function engine(behave: (utterance: SpeechSynthesisUtterance, attempt: number) => 'speak' | 'ignore' | string, voices: VoiceLike[] = VOICES) {
+    const tried: { text: string; voice?: string }[] = [];
+    const synth = {
+      speaking: false,
+      pending: false,
+      speak(utterance: SpeechSynthesisUtterance) {
+        if (!utterance.text.trim()) return;
+        tried.push({ text: utterance.text, voice: utterance.voice?.name });
+        const how = behave(utterance, tried.length);
+        if (how === 'ignore') return;
+        if (how !== 'speak') {
+          setTimeout(() => utterance.onerror?.({ error: how } as SpeechSynthesisErrorEvent), 10);
+          return;
+        }
+        this.speaking = true;
+        setTimeout(() => utterance.onstart?.({} as SpeechSynthesisEvent), 10);
+        setTimeout(() => {
+          this.speaking = false;
+          utterance.onend?.({} as SpeechSynthesisEvent);
+        }, 300);
+      },
+      cancel() {
+        this.speaking = false;
+      },
+      getVoices: () => voices as unknown as SpeechSynthesisVoice[],
+    };
+    const speaker = new Speaker(synth, (text) => ({ text, rate: 1, pitch: 1, volume: 1, lang: '', voice: null }) as unknown as SpeechSynthesisUtterance);
+    return { speaker, tried };
+  }
+
+  test('says whether the sentence was spoken, and tries another voice before giving up', async () => {
+    const good = engine(() => 'speak');
+    const said = good.speaker.speak('Hello.', DEFAULT_SPEAK_OPTIONS);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await said).toEqual({ outcome: 'said' });
+
+    const second = engine((_, attempt) => (attempt === 1 ? 'voice-unavailable' : 'speak'));
+    const rescued = second.speaker.speak('Hello.', DEFAULT_SPEAK_OPTIONS);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await rescued).toEqual({ outcome: 'said' });
+    expect(second.tried).toHaveLength(2);
+    expect(second.tried[1].voice).not.toBe(second.tried[0].voice);
+
+    const broken = engine(() => 'synthesis-failed');
+    const failed = broken.speaker.speak('Hello.', DEFAULT_SPEAK_OPTIONS);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await failed).toEqual({ outcome: 'failed', reason: 'engine' });
+    expect(broken.speaker.isSpeaking).toBe(false);
+  });
+
+  test('an engine that says nothing at all counts as a failure, not as having spoken', async () => {
+    const { speaker, tried } = engine(() => 'ignore');
+    const result = speaker.speak('Hello.', DEFAULT_SPEAK_OPTIONS);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(await result).toEqual({ outcome: 'failed', reason: 'engine' });
+    expect(tried).toHaveLength(2);
+  });
+
+  test('being cut short is not a failure, and a browser that wants a tap is not asked twice', async () => {
+    const cut = engine(() => 'speak');
+    const first = cut.speaker.speak('Hello.', DEFAULT_SPEAK_OPTIONS);
+    await vi.advanceTimersByTimeAsync(100);
+    cut.speaker.stop();
+    expect(await first).toEqual({ outcome: 'stopped' });
+
+    const locked = engine(() => 'not-allowed');
+    const blocked = locked.speaker.speak('Hello.', DEFAULT_SPEAK_OPTIONS);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await blocked).toEqual({ outcome: 'failed', reason: 'blocked' });
+    expect(locked.tried).toHaveLength(1);
+  });
+
+  test('trying again never sends a sentence online for someone who asked for this device only', async () => {
+    const { speaker, tried } = engine(() => 'synthesis-failed', [voice('Samantha'), voice('Google US English', 'en-US', false)]);
+    const result = speaker.speak('Hello.', { ...DEFAULT_SPEAK_OPTIONS, onDeviceVoicesOnly: true });
+    await vi.advanceTimersByTimeAsync(6000);
+    await result;
+    expect(tried.map((item) => item.voice)).toEqual(['Samantha', 'Samantha']);
+  });
 });

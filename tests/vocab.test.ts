@@ -55,7 +55,7 @@ describe('boards', () => {
           expect(getWord(item.id), `${board.id}: ${item.id}`).toBeDefined();
           expect(seen.has(item.id), `${board.id}: ${item.id} twice`).toBe(false);
           seen.add(item.id);
-        } else {
+        } else if (item.kind === 'folder') {
           expect(getBoard(item.board), `${board.id}: ${item.board}`).toBeDefined();
         }
       }
