@@ -27,6 +27,7 @@
     "@anthropic-ai/sdk": "^1.10.0",
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.0",
     "@mediapipe/tasks-vision": "^1.2.3",
+    "phonon-tts": "0.10.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.0"

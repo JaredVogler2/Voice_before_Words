@@ -14,6 +14,7 @@ import { listenAfter, onHeard } from './listening';
 import { cleanFavourites, MAX_FAVOURITES } from './phrases';
 import { useSettings, type CustomWord } from './settings';
 import { safeStorage } from './storage';
+import { speakOptions } from './voice';
 import { customToWord } from './words';
 
 /**
@@ -125,19 +126,6 @@ function merge(primary: Suggestion[], secondary: Suggestion[], exact: string, ma
     if (out.length >= max) break;
   }
   return out;
-}
-
-function speakOptions() {
-  const voice = useSettings.getState().voice;
-  return {
-    rate: voice.rate,
-    pitch: voice.pitch,
-    volume: voice.volume,
-    voiceUri: voice.voiceUri,
-    language: voice.language,
-    onDeviceVoicesOnly: voice.onDeviceOnly,
-    pronunciations: voice.pronunciations,
-  };
 }
 
 /** A half-built message is worth bringing back for this long. After that it is about something else. */

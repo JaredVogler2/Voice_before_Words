@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { access, modelKey, viewportSize, type AccessMethod } from '../access/controller';
 import { gradeCalibration } from '../access/gazeModel';
 import type { GestureKind } from '../access/gestures';
+import { naturalVoice } from '../speech/naturalVoices';
 import { speaker } from '../speech/speaker';
-import { rankVoices, type VoiceInfo } from '../speech/voices';
 import { usePwa } from '../state/pwa';
+import { removeNaturalVoices } from '../state/voice';
 import { DEFAULT_SETTINGS, exportSettings, importSettings, useSettings, type CustomKind, type Theme, type TileSize } from '../state/settings';
 import { useTalk } from '../state/talk';
 import { buildVocabulary, colorOf } from '../state/words';
@@ -14,6 +15,7 @@ import { Tile } from '../ui/Tile';
 import { go, useAccessStatus } from '../ui/hooks';
 import { InstallCard } from '../ui/install';
 import { requestKeptStorage, storageIsKept } from '../ui/overlays';
+import { chooseAndHear, DeviceVoiceOptions, hearVoice, isHere, NaturalVoices, useDeviceVoices, useNatural } from '../ui/voices';
 import { onSavingFails, savingFails } from '../state/storage';
 import type { TouchSlide } from '../access/touch';
 import type { AwakeMode } from '../state/awake';
@@ -24,21 +26,6 @@ import { METHODS } from './methods';
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const percent = (value: number) => `${Math.round(value * 100)}%`;
-
-async function speakSample(text: string): Promise<boolean> {
-  const voice = useSettings.getState().voice;
-  speaker.unlock();
-  const result = await speaker.speak(text, {
-    rate: voice.rate,
-    pitch: voice.pitch,
-    volume: voice.volume,
-    voiceUri: voice.voiceUri,
-    language: voice.language,
-    onDeviceVoicesOnly: voice.onDeviceOnly,
-    pronunciations: voice.pronunciations,
-  });
-  return result.outcome !== 'failed';
-}
 
 // ─────────────────────────────────────────────────────────────── index ──
 
@@ -283,68 +270,59 @@ function VoicePage() {
   const settings = useSettings();
   const v = settings.voice;
   const set = (change: Partial<typeof v>) => settings.patch('voice', change);
-  const [voices, setVoices] = useState<VoiceInfo[]>([]);
-  const [looked, setLooked] = useState(false);
+  const voices = useDeviceVoices(12);
+  const snapshot = useNatural();
   const [word, setWord] = useState('');
   const [say, setSay] = useState('');
   const [silent, setSilent] = useState(false);
-  const hear = (text: string) => void speakSample(text).then((ok) => setSilent(!ok));
+  const report = (heard: Promise<boolean>) => void heard.then((ok) => setSilent(!ok));
+  const hear = (text?: string) => report(hearVoice(text));
+  const choose = (uri: string) => report(chooseAndHear(uri));
 
-  useEffect(() => {
-    void speaker.whenVoicesReady().then((list) => {
-      setVoices(rankVoices(list, v.language, v.onDeviceOnly));
-      setLooked(true);
-    });
-  }, [v.language, v.onDeviceOnly]);
-
-  const current = voices.find((voice) => voice.uri === v.voiceUri) ?? voices[0];
+  const usingNatural = isHere(snapshot) && !!naturalVoice(v.voiceUri);
+  /** The device's voice in use, or standing by for when the natural one cannot speak. */
+  const own = voices?.find((voice) => voice.uri === (naturalVoice(v.voiceUri) ? v.backupUri : v.voiceUri)) ?? voices?.[0];
 
   return (
     <>
       <PageHeader title="Voice" onBack={() => go('/settings')} />
       <div className="page-body">
         <div className="card pad stack">
-          <button type="button" className="btn primary" data-access="voice:hear" onClick={() => hear('Hello. This is my voice.')}>
+          <button type="button" className="btn primary" data-access="voice:hear" onClick={() => hear()}>
             <Icon name="speaker" />
             Hear this voice
           </button>
           {!speaker.supported ? <p className="note bad">This browser cannot speak aloud. Try Safari, Chrome or Edge.</p> : null}
-          {speaker.supported && silent ? <p className="note bad" role="alert">The voice did not start. Try another one below, or add one in the device’s settings.</p> : null}
+          {speaker.supported && silent ? <p className="note bad" role="alert">The voice did not start. Try another one below.</p> : null}
           <p className="small">
             No sound? Turn the volume up, check that the device is not on silent, and check that it is not playing through headphones or a speaker somewhere else. When the app can
             tell that a sentence was not spoken, it shows it in large letters instead.
           </p>
         </div>
 
-        <div className="card">
-          <h2>Voice</h2>
-          {voices.length === 0 ? (
-            <div className="row">
-              <span className="muted">
-                {!looked
-                  ? 'Looking for voices on this device…'
-                  : v.onDeviceOnly
-                    ? 'No English voice stored on this device was found. Install one in the device’s settings, or turn off “Only voices on this device” below.'
-                    : 'This browser has no English voice. Install a text-to-speech voice in the device’s settings, or try another browser.'}
-              </span>
+        <div className="card pad stack">
+          <h2>Natural voices</h2>
+          <NaturalVoices onChoose={choose} manage />
+        </div>
+
+        <div className="card pad stack">
+          <h2>This device’s own voices</h2>
+          {usingNatural && own ? <p className="muted">{own.name} steps in if the natural voice cannot speak.</p> : null}
+          {!voices || voices.length === 0 ? (
+            <p className="muted">
+              {!voices
+                ? 'Looking for voices on this device…'
+                : v.onDeviceOnly
+                  ? 'No English voice stored on this device was found. Download the natural voices above, or turn off “Only voices on this device” below.'
+                  : 'This browser has no English voice of its own. Download the natural voices above, or try another browser.'}
+            </p>
+          ) : (
+            <div className="options" role="radiogroup" aria-label="This device’s own voices">
+              <DeviceVoiceOptions voices={voices} chosen={usingNatural ? undefined : own?.uri} onChoose={choose} />
             </div>
-          ) : null}
-          <div className="options" role="radiogroup" aria-label="Voice" style={{ padding: '8px 0 12px' }}>
-            {voices.slice(0, 12).map((voice) => (
-              <button key={voice.uri} type="button" className="option" role="radio" aria-checked={current?.uri === voice.uri} data-access={`voice:${voice.uri}`} onClick={() => { set({ voiceUri: voice.uri }); window.setTimeout(() => hear('Hello. This is my voice.'), 30); }}>
-                <span className="option-icon"><Icon name="speaker" /></span>
-                <span>
-                  <span className="row-title" style={{ display: 'block' }}>{voice.name}</span>
-                  <span className="row-help" style={{ display: 'block' }}>
-                    {voice.tier === 'natural' ? 'Most natural' : voice.tier === 'good' ? 'Natural' : 'Basic'} · {voice.lang}
-                    {voice.onDevice ? '' : ' · uses the internet'}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-          <p className="small" style={{ paddingBottom: 12 }}>
-            Better voices are often free to download in the device’s own settings (on iPhone and iPad: Accessibility, Spoken Content, Voices). They appear here afterwards.
+          )}
+          <p className="small">
+            On Android and on computers, voices added in the device’s own settings appear here too. On iPhone and iPad, browsers are usually not given the ones you download there.
           </p>
         </div>
 
@@ -672,6 +650,7 @@ function DataPage() {
           <ul>
             <li>No account, no adverts, no tracking, no analytics.</li>
             <li>Words, history, settings and calibration are kept in this browser only.</li>
+            <li>Natural voices, if you download them, are made on this device. What you say is never sent to make them.</li>
             <li>The camera picture is analysed on the device and never recorded or sent.</li>
             <li>
               {settings.ai.enabled
@@ -768,9 +747,9 @@ function DataPage() {
               Forget
             </button>
           </Row>
-          <Row title="Everything" help="Back to how the app was the first time, including removing the API key.">
+          <Row title="Everything" help="Back to how the app was the first time, including removing the API key and any natural voices.">
             {confirmReset ? (
-              <button type="button" className="btn danger" onClick={() => { talk.forgetHistory(); talk.setSaved([]); settings.reset(); settings.set({ ...DEFAULT_SETTINGS }); go('/welcome'); }}>
+              <button type="button" className="btn danger" onClick={() => { talk.forgetHistory(); talk.setSaved([]); void removeNaturalVoices(); settings.reset(); settings.set({ ...DEFAULT_SETTINGS }); go('/welcome'); }}>
                 Yes, reset
               </button>
             ) : (
@@ -815,7 +794,7 @@ function AboutPage() {
             Symbols: <a href="https://mulberrysymbols.org" target="_blank" rel="noreferrer">Mulberry Symbols</a> by Steve Lee and the Otsimo symbol set, both under the Creative Commons BY-SA 4.0 licence.
           </p>
           <p className="muted">
-            Face tracking: MediaPipe Face Landmarker by Google, Apache 2.0 licence, running entirely on this device. Typeface: Atkinson Hyperlegible Next by the Braille Institute.
+            Face tracking: MediaPipe Face Landmarker by Google, Apache 2.0 licence, running entirely on this device. Natural voices: Phonon by Gradium, Apache 2.0 licence. Typeface: Atkinson Hyperlegible Next by the Braille Institute.
           </p>
           <p className="muted">The app’s own code is open source under the MIT licence.</p>
         </div>

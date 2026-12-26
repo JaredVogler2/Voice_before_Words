@@ -20,10 +20,18 @@ Each file was reduced in size with SVGO and renamed; none was redrawn.
 |---|---|
 | [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) model and `@mediapipe/tasks-vision`, Google | Apache 2.0 |
 | [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/) typeface, Braille Institute of America | SIL Open Font Licence 1.1 |
+| [phonon-tts](https://www.npmjs.com/package/phonon-tts), which makes the natural voices, Gradium | MIT or Apache 2.0 |
+| Phonon voices, tokenizer and settings (`public/natural/`), Gradium, from <https://huggingface.co/gradium/phonon-voices> and <https://huggingface.co/gradium/phonon-31m-en>. The files are unchanged; the voices are renamed after what each is called | Apache 2.0 (`public/natural/LICENSE.txt`) |
 | [React](https://react.dev) | MIT |
 | [Zustand](https://github.com/pmndrs/zustand) | MIT |
 | [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (loaded only if Claude is chosen) | MIT |
 | [Workbox](https://developer.chrome.com/docs/workbox) (offline support) | MIT |
+
+The natural voices also need the
+[Phonon 31M English](https://huggingface.co/gradium/phonon-31m-en) speech model
+(Gradium, Apache 2.0). It is not part of this project: the app downloads it from
+Hugging Face if someone asks for those voices. Its makers ask that it is not
+used to impersonate a real person, or to mislead anyone about who is speaking.
 
 ## The data behind the gaze model
 

@@ -8,7 +8,8 @@ things can change that, and both are off until someone turns them on: an
 
 There is no server belonging to this project. There is no account, no
 advertising, no analytics and no tracking, and the app loads nothing from any
-other site.
+other site, with one exception that waits to be asked: downloading
+[natural voices](#natural-voices-if-you-download-them).
 
 ## What is kept, and where
 
@@ -22,6 +23,7 @@ Everything below is kept **in the browser on the device**, and nowhere else.
 | The last 200 sentences spoken, and the ones starred as favourites | For "My phrases", and to learn which words usually follow which |
 | Calibration for eye or head pointing | A short list of numbers, never a picture |
 | Answers from an AI model, if one is used | So the same message is not sent (and paid for) twice |
+| The natural voices, if they are downloaded (about 80 MB) | So they need not be downloaded again, and work without the internet |
 | An API key, if one is entered | So it need not be typed again. This can be switched off, and then the key is forgotten when the tab closes |
 
 The app asks the browser to treat this as data to keep. Browsers can still clear
@@ -48,6 +50,20 @@ Speech is made by the device's own text-to-speech. Some browsers also offer
 voices that are made on the browser maker's servers, which means the sentence
 is sent to them. **"Only voices on this device" is on by default**, so those are
 not used unless you choose to allow them.
+
+### Natural voices, if you download them
+
+The app can download a set of voices that sound more like a person. Nothing is
+downloaded until someone presses the button for it. When they do:
+
+- **Most of it comes from [Hugging Face](https://huggingface.co),** a site that
+  shares speech models. It sees what any web host sees: the device's internet
+  address, the time, the browser, and which file was asked for. It is told
+  nothing else, and it is asked once.
+- **The speech is made on the device.** What is said is never sent anywhere to
+  be spoken, and the voices work with no connection at all.
+- **They can be removed** on the Voice page, or with everything else in
+  Settings → Privacy and your data.
 
 ## An AI model, if you turn one on
 

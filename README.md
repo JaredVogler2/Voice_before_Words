@@ -37,7 +37,8 @@ every word stays in the place it has when the tablet is upright.*
   person's exact words are always the first choice, nothing is ever spoken
   automatically, and each suggestion is labelled (want, now, before, ask…).
   This works on the device, instantly, with no internet.
-- **A voice.** The chosen sentence is spoken with the best voice on the device.
+- **A voice.** The chosen sentence is spoken with the best voice on the device,
+  or with one of 31 [natural voices](#voices) that can be downloaded free.
   Speed, pitch and volume can be set, and names can be given a pronunciation.
 - **834 words, 788 of them with a picture.** A core board ordered by
   usefulness, 19 category boards, a spelling board, colour coding by word type,
@@ -279,8 +280,27 @@ account, no analytics and no advertising. The full statement is in
 | Safari and every other browser on iPhone and iPad | Yes, iOS 15 or newer | iOS 16.4 or newer |
 | Firefox | Yes | Yes |
 
-Speech uses the voices installed on the device. Better voices can usually be
-downloaded free in the device's own settings and then appear in the app.
+Natural voices need a slightly newer browser than the rest: see [Voices](#voices).
+
+## Voices
+
+The voices a phone or computer gives to websites often sound robotic. Under
+Settings → Voice (and when the app is first set up) there is a set of natural
+ones to download: 31 of them, women, men and one child, American and British.
+
+- They are free, and about 80 MB once. After that they work with no connection.
+- The speech is made on the device by [Phonon](https://huggingface.co/gradium/phonon-31m-en),
+  a small speech model by Gradium. What is said is never sent anywhere.
+- The device's own voice stays as the stand-in. If the natural voice is still
+  starting, gets stuck or will not run, the sentence is said in the device's
+  voice instead, so nobody is left without one.
+- They need a browser from about 2023 or newer (iOS 16.4). Older ones keep the
+  device's voices.
+
+The device's own voices are listed there too. On Android and on computers,
+better ones can usually be added in the device's settings and then appear in the
+app. On iPhone and iPad, browsers are usually not given the ones downloaded
+there.
 
 ## What has and has not been verified
 
@@ -298,6 +318,9 @@ Verified, by tests that run in a real browser against the production build:
   fingers).
 - An unfinished message surviving a reload, Back closing the menu, and the
   sentence being shown when a stand-in for the voice fails or never starts.
+- Natural voices: nothing fetched until asked for, a download that is stopped,
+  the device's own voice taking over from one that will not run, and removing
+  them. With the real voice model: speech made on the device with no connection.
 - The AI key flow against a stand-in for the provider: the request that is
   sent, suggestions arriving, repeats served from memory, and every failure
   falling back to on-device suggestions.
@@ -323,6 +346,11 @@ Not yet verified:
   movement, will be harder. Nobody who relies on AAC has tried this yet.
 - **Head pointing and face gestures with a live face.** Their logic is tested
   with simulated measurements; they have not been tried on a person.
+- **Natural voices on a phone or tablet.** They were quick on the computer used
+  for testing. How soon they answer on an older phone is not known; the app
+  measures it, waits before starting so as not to break off in the middle, and
+  says so on the Voice page if there is a wait. On a very busy or slow device
+  there can still be a short pause within a sentence. How natural they sound is for people to judge.
 - **A real microphone.** Listening was built against the documented browser
   interface and tested with a stand-in. It has not been tried with real speech
   on any device, and whether an iPhone or iPad will listen without a tap each
@@ -347,12 +375,16 @@ choose and set up the right system for a person.
 headers for Vercel. All paths are relative, so it also works from a sub-folder
 or behind a rewrite.
 
-Two things matter:
+Three things matter:
 
 - **Use https.** Browsers only allow the camera on secure pages.
 - **Give it its own address** (for example a subdomain) rather than a folder on
   a site that hosts other things. Browsers share storage between everything at
   one address, and this app may be holding someone's API key there.
+
+- **Send the two `Cross-Origin` headers** that `vercel.json` sends, if your host
+  lets you. They let the natural voices use several processor cores. Without
+  them everything still works, but those voices are slower to answer.
 
 ## Working on it
 
@@ -367,14 +399,16 @@ npm run test:e2e
 ```
 
 runs the browser tests against the build (`npx playwright install chromium`
-once beforehand; set `E2E_ALL=1` to include Firefox and WebKit).
+once beforehand; set `E2E_ALL=1` to include Firefox and WebKit). The test that uses
+the real natural voice needs its model: download `model.q8.gguf` from the address in
+`src/speech/naturalVoices.ts` and set `NATURAL_MODEL` to where it is.
 
 | Folder | What is in it |
 |---|---|
 | `src/vocab/` | The words, their grammar, the boards, the picture index |
 | `src/language/` | The on-device sentence engine and next-word prediction |
 | `src/llm/` | The AI providers, the prompt, and the fallbacks |
-| `src/speech/` | Choosing a voice and speaking |
+| `src/speech/` | Choosing a voice and speaking, and the natural voices |
 | `src/access/` | How things are chosen: forgiving touch, and everything hands-free: face tracking, the gaze model, calibration, dwell, scanning, face gestures |
 | `src/state/`, `src/views/`, `src/ui/`, `src/styles/` | The interface |
 | `tests/`, `e2e/` | Unit tests and browser tests |

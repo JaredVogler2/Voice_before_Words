@@ -31,6 +31,8 @@ export interface VoiceSettings {
   pitch: number;
   volume: number;
   voiceUri: string;
+  /** The last voice of the device's own that was chosen. It stands in when a natural voice cannot speak. */
+  backupUri: string;
   language: string;
   /** Only use voices that run on this device, so what is said is never sent to the browser maker. */
   onDeviceOnly: boolean;
@@ -107,6 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
     pitch: 1,
     volume: 1,
     voiceUri: '',
+    backupUri: '',
     language: typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('en') ? navigator.language : 'en-US',
     onDeviceOnly: true,
     speakWords: false,
