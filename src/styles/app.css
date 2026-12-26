@@ -1364,6 +1364,10 @@ a {
 }
 
 .card > .row:first-child,
+.card.pad > h2 {
+  padding-top: 2px;
+}
+
 .card > h2 + .row {
   border-top: 0;
 }
@@ -1583,6 +1587,22 @@ textarea.field {
 .note ul {
   margin: 6px 0 0;
   padding-left: 20px;
+}
+
+.progress {
+  height: 14px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+
+.progress i {
+  display: block;
+  height: 100%;
+  border-radius: 7px;
+  background: var(--brand);
+  transition: width 0.3s;
 }
 
 .option {

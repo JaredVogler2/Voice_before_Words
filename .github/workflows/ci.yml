@@ -38,7 +38,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox webkit
+      # The runner has no sound card, and without one Firefox never plays anything. Every phone has one, so make one up.
+      - run: |
+          sudo apt-get install --yes --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1 --load=module-null-sink
+          pactl info | grep 'Default Sink'
+      # The natural voice's model is not in the repository. Fetched once, then kept by GitHub.
+      - uses: actions/cache@v4
+        id: voice
+        with:
+          path: .cache/natural-voice
+          key: natural-voice-a7d9aad2
+      - if: steps.voice.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .cache/natural-voice
+          url=$(grep -o 'https://huggingface.co/[^'"'"']*model.q8.gguf' src/speech/naturalVoices.ts)
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output .cache/natural-voice/model.q8.gguf "$url"
+          echo "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae  .cache/natural-voice/model.q8.gguf" | sha256sum --check
       - run: npm run build
       - run: npm run test:e2e -- --trace off
         env:
           E2E_ALL: '1'
+          NATURAL_MODEL: ${{ github.workspace }}/.cache/natural-voice/model.q8.gguf

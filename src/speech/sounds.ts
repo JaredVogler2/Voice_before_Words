@@ -29,6 +29,9 @@ function audio(): AudioContext | null {
   return context;
 }
 
+/** The app's own way out to the loudspeaker, for anything else that needs one. */
+export const soundContext = audio;
+
 /** Call from a real touch or key press so later sounds are allowed to play. */
 export function unlockSounds(): void {
   const ctx = audio();

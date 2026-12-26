@@ -10,7 +10,8 @@ import type { Plugin } from 'vite';
  * - No third-party scripts, ever: an API key may live in this origin's storage.
  * - 'wasm-unsafe-eval' is required by the on-device face-tracking engine.
  * - connect-src stays open to https because people choose their own AI provider,
- *   and to localhost for models running on the same machine.
+ *   and to localhost for models running on the same machine. 'blob:' is how the
+ *   natural voice's files, kept in this browser, are handed to it.
  */
 const CSP = [
   "default-src 'self'",
@@ -19,7 +20,7 @@ const CSP = [
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   "font-src 'self'",
-  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  "connect-src 'self' blob: https: http://localhost:* http://127.0.0.1:*",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
@@ -38,6 +39,13 @@ function contentSecurityPolicy(): Plugin {
     },
   };
 }
+
+/**
+ * With these two, the natural voice may use several processor cores at once,
+ * which matters on a phone. A host that does not send them still works, on one.
+ * `vercel.json` sends the same.
+ */
+const ISOLATED = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 
 // `base: './'` keeps every asset URL relative, so the build can be served from
 // a domain root, a sub-path, or behind a reverse-proxy rewrite without changes.
@@ -102,8 +110,11 @@ export default defineConfig({
     sourcemap: true,
     chunkSizeWarningLimit: 900,
   },
-  server: { host: '127.0.0.1', port: 5173 },
-  preview: { host: '127.0.0.1', port: 4173 },
+  // The natural voice's worker loads its parts as modules.
+  worker: { format: 'es' },
+  optimizeDeps: { exclude: ['phonon-tts'] },
+  server: { host: '127.0.0.1', port: 5173, headers: ISOLATED },
+  preview: { host: '127.0.0.1', port: 4173, headers: ISOLATED },
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],

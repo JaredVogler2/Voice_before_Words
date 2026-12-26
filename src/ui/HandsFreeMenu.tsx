@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { access, type AccessMethod, type AccessStatus } from '../access/controller';
 import type { GestureKind } from '../access/gestures';
 import { PROVIDERS } from '../llm';
-import { speaker } from '../speech/speaker';
-import { rankVoices, type VoiceInfo } from '../speech/voices';
+import { DOWNLOAD_MB, FIRST_VOICES, isNaturalUri, NATURAL_VOICES, naturalUri } from '../speech/naturalVoices';
 import { listenNow } from '../state/listening';
 import { useSettings } from '../state/settings';
 import { useTalk } from '../state/talk';
 import { TRIAL_CONFIRM_MS, useTrial } from '../state/trial';
+import { installNaturalVoices } from '../state/voice';
 import { METHODS } from '../views/methods';
 import { CATEGORIES_BOARD, HOME_BOARD } from '../vocab/boards';
 import { Icon } from './Icon';
 import { go, useCloseRequest, useViewport } from './hooks';
+import { chooseAndHear, describeNatural, hearVoice, isHere, useDeviceVoices, useNatural } from './voices';
 
 /**
  * The menu for anyone not using touch. It fills the screen with a few large
@@ -94,15 +95,18 @@ export function HandsFreeMenu({ status, via, onClose }: { status: AccessStatus; 
   const gesture = a.switchGesture === 'none' ? 'blink' : a.switchGesture;
   const empty = talk.tokens.length === 0 && !talk.typed;
 
-  // The voices this device has, best first, for stepping through without typing.
-  const [voices, setVoices] = useState<VoiceInfo[]>([]);
-  useEffect(() => {
-    void speaker.whenVoicesReady().then((list) => setVoices(rankVoices(list, settings.voice.language, settings.voice.onDeviceOnly).slice(0, 12)));
-  }, [settings.voice.language, settings.voice.onDeviceOnly]);
-  const hear = (uri: string) => {
-    const v = useSettings.getState().voice;
-    void speaker.speak('Hello. This is my voice.', { rate: v.rate, pitch: v.pitch, volume: v.volume, voiceUri: uri, language: v.language, onDeviceVoicesOnly: v.onDeviceOnly, pronunciations: v.pronunciations });
-  };
+  // The voices there are to choose from, best first, for stepping through without typing.
+  const snapshot = useNatural();
+  const deviceVoices = useDeviceVoices(12);
+  const voices = [
+    ...(isHere(snapshot) ? NATURAL_VOICES.filter((voice, index) => index < FIRST_VOICES || naturalUri(voice.id) === settings.voice.voiceUri) : []).map((voice) => ({
+      uri: naturalUri(voice.id),
+      name: `${voice.name} · ${describeNatural(voice)}`,
+    })),
+    ...(deviceVoices ?? []),
+  ];
+  // With nothing chosen, or a natural voice that is not here, the best of the device's own is speaking.
+  const inUse = voices.find((voice) => voice.uri === settings.voice.voiceUri) ?? voices.find((voice) => voice.uri === settings.voice.backupUri) ?? voices.find((voice) => !isNaturalUri(voice.uri)) ?? voices[0];
 
   useEffect(() => {
     access.setMenuOpen(true, via);
@@ -173,7 +177,7 @@ export function HandsFreeMenu({ status, via, onClose }: { status: AccessStatus; 
   } else if (screen === 'more') {
     cells = [
       back,
-      { id: 'voice', icon: 'speaker', label: 'Voice', detail: voices.find((voice) => voice.uri === settings.voice.voiceUri)?.name ?? voices[0]?.name, onSelect: () => setScreen('voice') },
+      { id: 'voice', icon: 'speaker', label: 'Voice', detail: inUse?.name, onSelect: () => setScreen('voice') },
       { id: 'ai', icon: 'spark', label: 'Smart sentences', detail: settings.ai.enabled ? 'AI is on' : 'AI is off', onSelect: () => setScreen('ai') },
       // Turning listening on means reading and agreeing to a page, so only using it and pausing it are here.
       ...(settings.listen.enabled ? [{ id: 'listen', icon: 'mic', label: 'Listen now', detail: 'Hear what is said to me', onSelect: done(() => listenNow()) } as Cell] : []),
@@ -186,19 +190,22 @@ export function HandsFreeMenu({ status, via, onClose }: { status: AccessStatus; 
       { id: 'all', icon: 'settings', label: 'All settings', detail: 'These pages need touch', onSelect: done(() => go('/settings')) },
     ];
   } else if (screen === 'voice') {
-    const at = Math.max(0, voices.findIndex((voice) => voice.uri === settings.voice.voiceUri));
+    const at = Math.max(0, inUse ? voices.indexOf(inUse) : 0);
     const step = (by: number) => () => {
       if (voices.length === 0) return;
-      const next = voices[(at + by + voices.length) % voices.length];
-      settings.patch('voice', { voiceUri: next.uri });
-      hear(next.uri);
+      void chooseAndHear(voices[(at + by + voices.length) % voices.length].uri);
     };
-    const current = voices[at]?.name ?? 'No voice found';
+    const current = inUse?.name ?? 'No voice found';
+    const { status, progress, problem } = snapshot;
     cells = [
       back,
       { id: 'voice-next', icon: 'forward', label: 'Next voice', detail: current, disabled: voices.length < 2, onSelect: step(1) },
       { id: 'voice-prev', icon: 'back', label: 'Voice before', detail: current, disabled: voices.length < 2, onSelect: step(-1) },
-      { id: 'voice-hear', icon: 'speaker', label: 'Hear it', detail: current, disabled: voices.length === 0, onSelect: () => hear(voices[at]?.uri ?? '') },
+      { id: 'voice-hear', icon: 'speaker', label: 'Hear it', detail: current, disabled: voices.length === 0, onSelect: () => void hearVoice() },
+      ...(status === 'absent' || status === 'broken'
+        ? [{ id: 'voice-natural', icon: 'download', label: 'Get natural voices', detail: problem ? 'It did not finish. Try again' : `Free, ${DOWNLOAD_MB} MB download`, onSelect: () => void installNaturalVoices() }]
+        : []),
+      ...(status === 'downloading' ? [{ id: 'voice-natural', icon: 'download', label: 'Getting natural voices', detail: `${Math.floor(progress * 100)}% downloaded`, disabled: true, onSelect: () => undefined }] : []),
     ];
   } else if (screen === 'ai') {
     const ai = settings.ai;

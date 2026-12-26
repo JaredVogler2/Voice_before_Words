@@ -5,6 +5,7 @@ import { gradeCalibration, recommendedTargetSize, type CalibrationGrade, type Po
 import { speaker } from '../speech/speaker';
 import { useSettings } from '../state/settings';
 import { useTrial } from '../state/trial';
+import { speakOptions } from '../state/voice';
 import { Segmented } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { go, useAccessStatus } from '../ui/hooks';
@@ -69,15 +70,7 @@ export function CalibrationView() {
     const started = await access.startCalibration(source);
     if (!started) return;
     setStage('running');
-    void speaker.speak(source === 'gaze' ? 'Look at each dot until it moves.' : 'Point your nose at each dot until it moves.', {
-      rate: settings.voice.rate,
-      pitch: settings.voice.pitch,
-      volume: settings.voice.volume,
-      voiceUri: settings.voice.voiceUri,
-      language: settings.voice.language,
-      onDeviceVoicesOnly: settings.voice.onDeviceOnly,
-      pronunciations: [],
-    });
+    void speaker.speak(source === 'gaze' ? 'Look at each dot until it moves.' : 'Point your nose at each dot until it moves.', speakOptions());
   };
 
   // Hands-free start: a face in view begins a short countdown.

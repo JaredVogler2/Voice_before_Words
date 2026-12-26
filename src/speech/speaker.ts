@@ -1,7 +1,10 @@
+import { natural, type SayOptions, type SayResult } from './natural';
+import { naturalVoice } from './naturalVoices';
 import { applyPronunciations, chooseVoice, type Pronunciation } from './voices';
 
 /**
- * Speaking aloud with the browser's built-in speech.
+ * Speaking aloud: with a natural voice if one was downloaded and chosen, and
+ * otherwise, or if that fails, with the browser's built-in speech.
  *
  * The browser API is simple but has sharp edges on phones, and every one of
  * them would silence someone mid-conversation if left alone:
@@ -39,6 +42,10 @@ export interface SpeakOptions {
   /** 0 to 1. */
   volume: number;
   voiceUri: string;
+  /** The device's voice to use when `voiceUri` is a natural voice that cannot speak. */
+  backupUri?: string;
+  /** How long to wait for a natural voice that is still starting up before using the device's. */
+  patienceMs?: number;
   language: string;
   onDeviceVoicesOnly: boolean;
   pronunciations: Pronunciation[];
@@ -67,6 +74,16 @@ export interface SynthLike {
   addEventListener?(type: 'voiceschanged', listener: () => void): void;
 }
 
+/** The part of the natural voice that is used here. */
+export interface NaturalLike {
+  readonly available: boolean;
+  unlock(): void;
+  say(text: string, options: SayOptions): { done: Promise<SayResult>; stop(): void };
+}
+
+/** Longer than this without a sound, and a conversation has moved on. */
+const PATIENCE_MS = 2500;
+
 /** An engine that has shown no sign of life for this long is not going to speak. */
 const START_MS = 1800;
 /** The same, when it says the sentence is waiting its turn. */
@@ -84,14 +101,17 @@ export class Speaker {
   private startCheck: ReturnType<typeof setInterval> | null = null;
   /** Settles the promise of whatever is being said now. */
   private finish: (() => void) | null = null;
+  /** Cuts the natural voice short. */
+  private hush: (() => void) | null = null;
 
   constructor(
     private readonly synth: SynthLike | undefined = typeof window !== 'undefined' ? window.speechSynthesis : undefined,
     private readonly createUtterance: (text: string) => SpeechSynthesisUtterance = (text) => new SpeechSynthesisUtterance(text),
+    private readonly natural: NaturalLike | null = null,
   ) {}
 
   get supported(): boolean {
-    return !!this.synth;
+    return !!this.synth || !!this.natural?.available;
   }
 
   get isSpeaking(): boolean {
@@ -144,6 +164,7 @@ export class Speaker {
    * later touches until one is known to have worked.
    */
   unlock(): void {
+    this.natural?.unlock();
     if (this.unlocked || this.unlocking || this.speaking || !this.synth) return;
     this.unlocking = true;
     const again = setTimeout(() => (this.unlocking = false), 1000);
@@ -166,6 +187,8 @@ export class Speaker {
   stop(): void {
     this.clearTimers();
     this.current = null;
+    this.hush?.();
+    this.hush = null;
     try {
       this.synth?.cancel();
     } catch {
@@ -186,7 +209,8 @@ export class Speaker {
     const synth = this.synth;
     const spoken = applyPronunciations(text, options.pronunciations).trim();
     if (!spoken) return Promise.resolve({ outcome: 'stopped' });
-    if (!synth) return Promise.resolve({ outcome: 'failed', reason: 'unsupported' });
+    const voice = this.natural?.available ? naturalVoice(options.voiceUri) : undefined;
+    if (!synth && !voice) return Promise.resolve({ outcome: 'failed', reason: 'unsupported' });
     this.stop();
 
     return new Promise((resolve) => {
@@ -199,6 +223,7 @@ export class Speaker {
           this.finish = null;
           this.clearTimers();
           this.current = null;
+          this.hush = null;
           this.setSpeaking(false);
         }
         resolve(result);
@@ -206,7 +231,23 @@ export class Speaker {
       const interrupted = () => settle({ outcome: 'stopped' });
       this.finish = interrupted;
       this.setSpeaking(true);
-      this.attempt(synth, spoken, options, null, settle);
+      const withDevice = () => {
+        if (synth) this.attempt(synth, spoken, options, null, settle);
+        else settle({ outcome: 'failed', reason: 'engine' });
+      };
+      if (!voice || !this.natural) {
+        withDevice();
+        return;
+      }
+      const saying = this.natural.say(spoken, { voice: voice.id, rate: options.rate, pitch: options.pitch, volume: options.volume, patienceMs: options.patienceMs ?? PATIENCE_MS });
+      this.hush = () => saying.stop();
+      void saying.done.then((result) => {
+        // Something else is being said by now.
+        if (settled || this.finish !== interrupted) return;
+        this.hush = null;
+        if (result === 'failed') withDevice();
+        else settle({ outcome: result });
+      });
     });
   }
 
@@ -234,7 +275,7 @@ export class Speaker {
       const others = voices.filter((voice) => voice.voiceURI !== failedVoice.uri && (!options.onDeviceVoicesOnly || voice.localService));
       if (others.length > 0) voices = others;
     }
-    const voice = chooseVoice(voices, options.voiceUri, options.language, options.onDeviceVoicesOnly);
+    const voice = chooseVoice(voices, naturalVoice(options.voiceUri) ? (options.backupUri ?? '') : options.voiceUri, options.language, options.onDeviceVoicesOnly);
     if (voice) {
       utterance.voice = voice;
       utterance.lang = voice.lang;
@@ -311,4 +352,4 @@ export class Speaker {
 }
 
 /** One speaker for the whole app. */
-export const speaker = new Speaker();
+export const speaker = new Speaker(undefined, undefined, natural);

@@ -1,38 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { usesCamera, type AccessMethod } from '../access/controller';
+import { naturalVoice } from '../speech/naturalVoices';
 import { speaker } from '../speech/speaker';
-import { rankVoices, type VoiceInfo } from '../speech/voices';
 import { useSettings } from '../state/settings';
 import { BrandMark, Icon } from '../ui/Icon';
 import { go } from '../ui/hooks';
 import { InstallCard } from '../ui/install';
+import { chooseAndHear, DeviceVoiceOptions, isHere, NaturalVoices, useDeviceVoices, useNatural } from '../ui/voices';
 import { METHODS } from './methods';
 
 /** First run: what this is, how you will choose, and what you will sound like. */
 export function WelcomeView() {
   const settings = useSettings();
   const [step, setStep] = useState(0);
-  const [voices, setVoices] = useState<VoiceInfo[]>([]);
-
-  useEffect(() => {
-    void speaker.whenVoicesReady().then((list) => setVoices(rankVoices(list, settings.voice.language, settings.voice.onDeviceOnly).slice(0, 5)));
-  }, [settings.voice.language, settings.voice.onDeviceOnly]);
+  const voices = useDeviceVoices(5);
+  const usingNatural = isHere(useNatural()) && !!naturalVoice(settings.voice.voiceUri);
 
   const method = settings.access.method;
-  const chosenVoice = useMemo(() => voices.find((voice) => voice.uri === settings.voice.voiceUri) ?? voices[0], [voices, settings.voice.voiceUri]);
-
-  const hear = (uri: string) => {
-    speaker.unlock();
-    void speaker.speak('Hello. This is how I will sound.', {
-      rate: settings.voice.rate,
-      pitch: settings.voice.pitch,
-      volume: settings.voice.volume,
-      voiceUri: uri,
-      language: settings.voice.language,
-      onDeviceVoicesOnly: settings.voice.onDeviceOnly,
-      pronunciations: [],
-    });
-  };
+  const own = voices?.find((voice) => voice.uri === settings.voice.voiceUri) ?? voices?.[0];
+  const choose = (uri: string) => void chooseAndHear(uri, 'Hello. This is how I will sound.');
 
   const finish = () => {
     settings.set({ onboarded: true });
@@ -105,21 +91,19 @@ export function WelcomeView() {
     return (
       <div className="center-page top">
         <h1 className="hero" style={{ fontSize: 30 }}>Choose a voice</h1>
-        <p className="muted">These are the most natural voices on this device. More can usually be added in the device’s own settings.</p>
-        <div className="options" role="radiogroup" aria-label="Voice" style={{ width: '100%', textAlign: 'left' }}>
-          {voices.length === 0 ? <p className="note warn">No voices were found yet. You can still continue and choose one later.</p> : null}
-          {voices.map((voice) => (
-            <button key={voice.uri} type="button" className="option" role="radio" aria-checked={chosenVoice?.uri === voice.uri} onClick={() => { settings.patch('voice', { voiceUri: voice.uri }); hear(voice.uri); }}>
-              <span className="option-icon"><Icon name="speaker" /></span>
-              <span>
-                <span className="row-title" style={{ display: 'block' }}>{voice.name}</span>
-                <span className="row-help" style={{ display: 'block' }}>
-                  {voice.tier === 'natural' ? 'Most natural' : voice.tier === 'good' ? 'Natural' : 'Basic'} · {voice.lang}
-                </span>
-              </span>
-            </button>
-          ))}
+        <div className="card pad stack" style={{ width: '100%', textAlign: 'left' }}>
+          <h2>Natural voices</h2>
+          <NaturalVoices onChoose={choose} />
         </div>
+        <div className="card pad stack" style={{ width: '100%', textAlign: 'left' }}>
+          <h2>This device’s own voices</h2>
+          {voices ? null : <p className="muted">Looking for voices on this device…</p>}
+          {voices?.length === 0 ? <p className="note warn">No voices were found yet. You can still continue and choose one later.</p> : null}
+          <div className="options" role="radiogroup" aria-label="This device’s own voices">
+            <DeviceVoiceOptions voices={voices ?? []} chosen={usingNatural ? undefined : own?.uri} onChoose={choose} />
+          </div>
+        </div>
+        <p className="muted">You can go on while a download finishes, and change the voice at any time in Settings.</p>
         <div className="inline">
           <button type="button" className="btn quiet" onClick={() => setStep(1)}>Back</button>
           <button type="button" className="btn primary" onClick={() => setStep(3)}>Next</button>
