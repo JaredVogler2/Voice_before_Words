@@ -35,6 +35,34 @@ async function openVoicePage(page: Page) {
   await page.goto('/#/settings/voice');
 }
 
+/** What a failure looked like from inside the page. The browsers that fail here are often ones that cannot be run at hand. */
+const warnings = new WeakMap<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const lines: string[] = [];
+  warnings.set(page, lines);
+  page.on('console', (message) => ['warning', 'error'].includes(message.type()) && lines.push(message.text()));
+  page.on('pageerror', (error) => lines.push(String(error)));
+});
+test.afterEach(async ({ page }, info) => {
+  if (info.status === info.expectedStatus) return;
+  const inside = await page
+    .evaluate(async () => {
+      const store = await caches.open('natural-voice-v1');
+      const context = new AudioContext();
+      await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+      return {
+        address: location.href,
+        isolated: crossOriginIsolated,
+        filesKept: (await store.keys()).length,
+        sound: context.state,
+        chosen: JSON.parse(localStorage.getItem('voice-before-words:settings') ?? '{}').state?.voice?.voiceUri,
+        page: document.body.innerText.replace(/\s+/g, ' ').slice(0, 700),
+      };
+    })
+    .catch((error: unknown) => String(error));
+  console.error(`\n[${info.project.name}] ${info.title}\n${JSON.stringify({ inside, warnings: warnings.get(page) }, null, 2)}`);
+});
+
 const said = (page: Page) => page.evaluate(() => (window as unknown as { said: string[] }).said);
 const heard = (page: Page) => page.evaluate(() => (window as unknown as { heard: { from: number; to: number; peak: number }[] }).heard);
 const forget = (page: Page) =>
@@ -79,9 +107,12 @@ test('a natural voice that will not run never leaves anyone without a voice', as
 
   // It is given up on, says so, and the device's voice goes on speaking.
   await expect(async () => {
+    await forget(page);
     await page.getByRole('button', { name: 'Hear this voice' }).click();
     await expect(page.getByRole('alert')).toContainText('the device’s own voice is being used', { timeout: 1500 });
   }).toPass({ timeout: 30_000 });
+  // The device's voice has only just been turned to: let it finish, or it would be counted with the next one.
+  await expect.poll(() => said(page)).toEqual(['Hello. This is my voice.']);
   await forget(page);
   await page.getByRole('button', { name: 'Hear this voice' }).click();
   await expect.poll(() => said(page)).toEqual(['Hello. This is my voice.']);

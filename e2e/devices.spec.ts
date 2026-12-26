@@ -7,12 +7,15 @@ import { fakeVoice } from './voice';
  */
 
 async function device(browser: Browser, width: number, height: number, state: Record<string, unknown> = {}): Promise<Page> {
-  // `screen` follows the window by default, as it does on a device where the app fills it.
   const context = await browser.newContext({ viewport: { width, height }, screen: { width, height }, hasTouch: true, serviceWorkers: 'block' });
   const page = await context.newPage();
   await page.addInitScript(() => {
     // Not every browser used for testing admits to a touch screen here.
     if (navigator.maxTouchPoints === 0) Object.defineProperty(navigator, 'maxTouchPoints', { value: 5, configurable: true });
+    // The screen is as big as the window, as on a device where the app fills it. Playwright's Firefox forgets the
+    // size it was given on a page that is cut off from others, as this app is, and reports the computer's own.
+    Object.defineProperty(screen, 'width', { get: () => window.innerWidth, configurable: true });
+    Object.defineProperty(screen, 'height', { get: () => window.innerHeight, configurable: true });
   });
   await fakeVoice(page);
   await page.addInitScript((saved) => {
