@@ -17,6 +17,7 @@ const serveModel = (context: BrowserContext, file: { body: Buffer } | { path: st
   context.route('https://huggingface.co/**', (route) => route.fulfill({ ...file, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } }));
 
 async function openVoicePage(page: Page) {
+  watch(page);
   await fakeVoice(page);
   await page.addInitScript(() => {
     // Everything sent to the loudspeaker: when, and how loud.
@@ -36,15 +37,18 @@ async function openVoicePage(page: Page) {
 }
 
 /** What a failure looked like from inside the page. The browsers that fail here are often ones that cannot be run at hand. */
-const warnings = new WeakMap<Page, string[]>();
-test.beforeEach(({ page }) => {
-  const lines: string[] = [];
-  warnings.set(page, lines);
-  page.on('console', (message) => ['warning', 'error'].includes(message.type()) && lines.push(message.text()));
-  page.on('pageerror', (error) => lines.push(String(error)));
-});
-test.afterEach(async ({ page }, info) => {
-  if (info.status === info.expectedStatus) return;
+let watched: { page: Page; warnings: string[] } | null = null;
+function watch(page: Page) {
+  const warnings: string[] = [];
+  watched = { page, warnings };
+  page.on('console', (message) => ['warning', 'error'].includes(message.type()) && warnings.push(message.text()));
+  page.on('pageerror', (error) => warnings.push(String(error)));
+}
+test.afterEach(async ({}, info) => {
+  const seen = watched;
+  watched = null;
+  if (!seen || info.status === info.expectedStatus) return;
+  const { page, warnings } = seen;
   const inside = await page
     .evaluate(async () => {
       const store = await caches.open('natural-voice-v1');
@@ -60,7 +64,7 @@ test.afterEach(async ({ page }, info) => {
       };
     })
     .catch((error: unknown) => String(error));
-  console.error(`\n[${info.project.name}] ${info.title}\n${JSON.stringify({ inside, warnings: warnings.get(page) }, null, 2)}`);
+  console.error(`\n[${info.project.name}] ${info.title}\n${JSON.stringify({ inside, warnings }, null, 2)}`);
 });
 
 const said = (page: Page) => page.evaluate(() => (window as unknown as { said: string[] }).said);
@@ -118,7 +122,11 @@ test('a natural voice that will not run never leaves anyone without a voice', as
   await expect.poll(() => said(page)).toEqual(['Hello. This is my voice.']);
 });
 
-test('the voices stay on the device, and can be removed', async ({ page, context }) => {
+test('the voices stay on the device, and can be removed', async ({ playwright, browserName, launchOptions, baseURL, viewport, hasTouch, userAgent }, info) => {
+  // A browser of its own, with a folder to keep things in. The usual ones are like private windows, and WebKit's
+  // lets go of kept files as soon as the page is loaded again.
+  const context = await playwright[browserName].launchPersistentContext(info.outputPath('browser'), { ...launchOptions, baseURL, viewport, hasTouch, userAgent, serviceWorkers: 'block' });
+  const page = context.pages()[0] ?? (await context.newPage());
   await serveModel(context, { body: Buffer.alloc(MODEL_BYTES) });
   await openVoicePage(page);
   // One of the device's own voices was in use before.
@@ -141,6 +149,7 @@ test('the voices stay on the device, and can be removed', async ({ page, context
   await expect(page.getByRole('button', { name: /Download natural voices/ })).toBeVisible();
   await expect(page.getByRole('radio', { name: /Test voice/ })).toHaveAttribute('aria-checked', 'true');
   expect(await page.evaluate(() => caches.has('natural-voice-v1'))).toBe(false);
+  await context.close();
 });
 
 test('without hands: the voices can be downloaded and tried from the menu', async ({ page, context }) => {

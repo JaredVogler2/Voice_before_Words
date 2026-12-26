@@ -44,13 +44,20 @@ export async function haveFiles(files: NaturalFile[]): Promise<boolean> {
   }
 }
 
-/** A kept file, as an address the voice engine can read. The caller lets go of it with `URL.revokeObjectURL`. */
-export async function openFile(file: NaturalFile, type = 'application/octet-stream'): Promise<string> {
+async function keptFile(file: NaturalFile): Promise<Response> {
   const store = await caches.open(STORE);
   const saved = await store.match(fileUrl(file));
   if (!saved) throw new DownloadError('damaged');
-  return URL.createObjectURL(new Blob([await saved.blob()], { type }));
+  return saved;
 }
+
+/** A kept file, as an address the voice engine can read. The caller lets go of it with `URL.revokeObjectURL`. */
+export async function openFile(file: NaturalFile, type = 'application/octet-stream'): Promise<string> {
+  return URL.createObjectURL(new Blob([await (await keptFile(file)).blob()], { type }));
+}
+
+/** What is in a kept file. For the small ones. */
+export const readFile = async (file: NaturalFile): Promise<ArrayBuffer> => (await keptFile(file)).arrayBuffer();
 
 /** Let go of anything kept that is not one of these: what an older version of the app used. */
 export async function keepOnly(files: NaturalFile[]): Promise<void> {

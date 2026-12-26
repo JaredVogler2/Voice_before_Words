@@ -311,7 +311,7 @@ function setUp(behaviour: Behaviour = {}, parts: Partial<NaturalParts> = {}) {
       if (behaviour.loadFails) throw new Error('will not start');
       return engine;
     },
-    voiceUrl: async () => 'blob:voice',
+    voiceData: async () => new ArrayBuffer(8),
     createContext: () => output.context,
     spareContext: () => null,
     ...parts,

@@ -1,5 +1,5 @@
 import { engineFiles } from './naturalEngine';
-import { DownloadError, downloadFiles, haveFiles, keepOnly, openFile, removeFiles } from './naturalFiles';
+import { DownloadError, downloadFiles, haveFiles, keepOnly, openFile, readFile, removeFiles } from './naturalFiles';
 import { forModel, MODEL_FILES, NATURAL_VOICES, VOICE_FILES, voiceFile } from './naturalVoices';
 import { Playback, expectedSeconds, mayStart } from './playback';
 import { soundContext } from './sounds';
@@ -51,7 +51,7 @@ export type SayResult = 'said' | 'stopped' | 'failed';
 /** What this file needs from the speech engine, so tests can stand in for it. */
 export interface Engine {
   sampleRate: number;
-  addVoice(name: string, source: string): Promise<void>;
+  addVoice(name: string, source: ArrayBuffer): Promise<void>;
   stream(text: string, options: { voice: string }): AsyncIterable<Float32Array> & { cancel(): void };
   dispose(): void;
 }
@@ -64,7 +64,7 @@ export interface NaturalParts {
   download(signal: AbortSignal, onProgress: (part: number) => void): Promise<void>;
   remove(): Promise<void>;
   load(): Promise<Engine>;
-  voiceUrl(id: string): Promise<string>;
+  voiceData(id: string): Promise<ArrayBuffer>;
   createContext(): AudioContext;
   /** Another way out to the loudspeaker, for when a new one is not allowed to make sound yet. */
   spareContext(): AudioContext | null;
@@ -133,7 +133,7 @@ const browserParts: NaturalParts = {
       for (const url of [weights, tokenizer, config, ...Object.values(engine)]) URL.revokeObjectURL(url);
     }
   },
-  voiceUrl: (id) => openFile(voiceFile(NATURAL_VOICES.find((voice) => voice.id === id) ?? NATURAL_VOICES[0])),
+  voiceData: (id) => readFile(voiceFile(NATURAL_VOICES.find((voice) => voice.id === id) ?? NATURAL_VOICES[0])),
   createContext() {
     try {
       // The voice's own rate, so the pieces join without being converted one by one.
@@ -303,7 +303,7 @@ export class NaturalSpeech {
   private useVoice(engine: Engine, voice: string): Promise<void> {
     let ready = this.added.get(voice);
     if (!ready) {
-      ready = this.parts.voiceUrl(voice).then((url) => engine.addVoice(voice, url).finally(() => URL.revokeObjectURL(url)));
+      ready = this.parts.voiceData(voice).then((data) => engine.addVoice(voice, data));
       this.added.set(voice, ready);
       ready.catch(() => this.added.delete(voice));
     }
